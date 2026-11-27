@@ -1,3 +1,16 @@
+/**
+ * ============================================================================
+ * COMPONENT: Header (Web Presentation Layer & Accessibility Toolbar)
+ * ============================================================================
+ * Mục đích:
+ * - Thanh điều hướng đầu trang (Navigation Header) của ứng dụng Web.
+ * - Tích hợp thanh công cụ Trợ Năng (Accessibility Toolbar) cố định ở vị trí dễ thấy:
+ *   + Nút tăng / giảm cỡ chữ tức thì (A- / A+) từ 90% đến 145%.
+ *   + Nút bật / tắt và chỉ báo trạng thái phát giọng đọc TTS ('Đang đọc...', 'Bật', 'Tắt').
+ * - Menu điều hướng phân luồng trực quan cho bệnh nhân và người chăm sóc.
+ * - Hiển thị trạng thái đăng nhập, vai trò (Người bệnh / Chăm sóc) và nút đăng xuất.
+ */
+
 'use client';
 
 import React, { useState, useEffect } from 'react';
@@ -27,14 +40,19 @@ import { UserProfile } from '../lib/types';
 export function Header() {
   const pathname = usePathname();
   const router = useRouter();
+  
+  // Trích xuất State trợ năng từ Context (fontScale, ttsEnabled,...)
   const { fontScale, setFontScale, ttsEnabled, setTtsEnabled, stopSpeech, isSpeaking } = useElderlyPreferences();
+  // Trạng thái tài khoản người dùng hiện tại
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
 
+  // Khi chuyển trang (pathname thay đổi), làm mới thông tin người dùng từ LocalStorage
   useEffect(() => {
     const user = api.getCurrentUser();
     setCurrentUser(user);
   }, [pathname]);
 
+  // Xử lý đăng xuất tài khoản
   const handleLogout = () => {
     if (confirm('Bác hoặc bạn có chắc muốn đăng xuất tài khoản này?')) {
       api.logout();
@@ -43,6 +61,7 @@ export function Header() {
     }
   };
 
+  // Danh sách các liên kết chức năng chính trên thanh menu
   const navLinks = [
     { href: '/', label: 'Trang chủ', icon: HeartPulse },
     { href: '/scan', label: 'Quét phiếu', icon: Camera },
@@ -56,9 +75,10 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-50 bg-white border-b border-[#DDEEEB] shadow-sm">
-      {/* Top Banner with Elderly Accessibility Controls */}
+      {/* 1. Thanh banner trợ năng trên cùng (Accessibility Top Banner) */}
       <div className="bg-[#073F46] text-white px-4 py-2 text-xs sm:text-sm">
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          {/* Thông điệp thương hiệu */}
           <div className="flex items-center gap-2 font-medium min-w-0">
             <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
             <span className="truncate">
@@ -66,8 +86,9 @@ export function Header() {
             </span>
           </div>
 
-          {/* Accessibility Toolbar */}
+          {/* Cụm công cụ điều khiển nhanh cỡ chữ và giọng đọc */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0 ml-auto">
+            {/* Bộ điều khiển tăng giảm cỡ chữ A- và A+ */}
             <div className="flex items-center gap-1 bg-white/10 px-2.5 py-1 rounded-lg whitespace-nowrap">
               <span className="text-xs text-emerald-100 mr-1 hidden sm:inline">Cỡ chữ:</span>
               <button
@@ -91,6 +112,7 @@ export function Header() {
               </button>
             </div>
 
+            {/* Nút bật/tắt đọc màn hình */}
             <button
               type="button"
               onClick={() => {
@@ -108,10 +130,10 @@ export function Header() {
         </div>
       </div>
 
-      {/* Main Nav */}
+      {/* 2. Thanh điều hướng chính (Main Navbar) */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between gap-4 min-h-[72px] py-2.5">
-          {/* Logo */}
+          {/* Logo ứng dụng & biểu tượng nhịp tim */}
           <Link href="/" className="flex items-center gap-3 group shrink-0">
             <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-[#073F46] to-[#0B6B73] flex items-center justify-center text-white shadow-md group-hover:scale-105 transition shrink-0">
               <HeartPulse className="w-6 h-6" />
@@ -126,7 +148,7 @@ export function Header() {
             </div>
           </Link>
 
-          {/* Desktop Navigation Items (xl and up) */}
+          {/* Danh mục menu trên màn hình máy tính để bàn (Desktop >= xl) */}
           <nav className="hidden xl:flex items-center gap-1 flex-1 justify-center">
             {navLinks.map((item) => {
               const Icon = item.icon;
@@ -148,7 +170,7 @@ export function Header() {
             })}
           </nav>
 
-          {/* User Account / Auth Section */}
+          {/* Khu vực trạng thái tài khoản & đăng nhập */}
           <div className="flex items-center gap-2 pl-3 border-l border-gray-200 shrink-0">
             {currentUser ? (
               <div className="flex items-center gap-2">
@@ -192,7 +214,7 @@ export function Header() {
         </div>
       </div>
 
-      {/* Responsive Scrollable Sub-Nav for Mobile, Tablet & Laptop (< xl) */}
+      {/* 3. Menu cuộn ngang phụ trợ cho màn hình di động & máy tính bảng (< xl) */}
       <div className="xl:hidden border-t border-[#DDEEEB]/70 bg-[#F8FAFA]">
         <nav className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-1.5 overflow-x-auto">
           {navLinks.map((item) => {

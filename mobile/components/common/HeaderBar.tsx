@@ -1,3 +1,18 @@
+/**
+ * ============================================================================
+ * [UI/UX & PRESENTATION - THANH ĐIỀU HƯỚNG ĐẦU TRANG (HEADER BAR)]
+ * ============================================================================
+ * Thành phần Header chuẩn mực cho toàn bộ ứng dụng:
+ *  - Phía trái: Nút quay lại (Back) hoặc Logo chữ thập y tế ✚ kèm Tiêu đề & Phụ đề.
+ *  - Phía phải:
+ *     + Nút đổi cỡ chữ nhanh 'Aa': Cho phép các cụ nhấn vào để phóng to/thu nhỏ chữ tức thì.
+ *     + Avatar người dùng: Chữ cái đầu của tên, chạm vào để mở màn hình Hồ sơ cá nhân.
+ *  - Modal chọn cỡ chữ (Font Size Selector Modal): Giao diện trực quan với 3 nút bấm lớn:
+ *     1. Chuẩn (100% - mặc định đã to 1.25x)
+ *     2. Lớn (130% - to 1.45x)
+ *     3. Rất lớn (145% - to 1.65x)
+ */
+
 import React, { useState } from 'react';
 import { View, TouchableOpacity, StyleSheet, Modal } from 'react-native';
 import { AppText as Text } from './AppText';
@@ -8,19 +23,21 @@ import { useAuth } from '../../contexts/AuthContext';
 import { usePreferences } from '../../contexts/PreferencesContext';
 
 interface HeaderBarProps {
-  title: string;
-  showBack?: boolean;
-  subtitle?: string;
+  title: string;        // Tiêu đề chính của màn hình
+  showBack?: boolean;   // Có hiện nút quay lại hay không (true cho màn hình con)
+  subtitle?: string;    // Dòng phụ đề ngắn giải thích chức năng
 }
 
 export const HeaderBar: React.FC<HeaderBarProps> = ({ title, showBack = false, subtitle }) => {
   const router = useRouter();
   const { user } = useAuth();
   const { fontScale, setFontScale } = usePreferences();
+  // State quản lý việc đóng/mở cửa sổ chọn cỡ chữ
   const [showFontModal, setShowFontModal] = useState<boolean>(false);
 
   return (
     <View style={styles.header}>
+      {/* 1. KHU VỰC BÊN TRÁI: Nút Back hoặc Logo + Tiêu đề */}
       <View style={[styles.left, showBack && { paddingRight: 0 }]}>
         {showBack ? (
           <TouchableOpacity onPress={() => router.back()} style={styles.backBtn} activeOpacity={0.7}>
@@ -43,8 +60,9 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({ title, showBack = false, s
         </View>
       </View>
 
-      {/* Right Controls: Font scale quick switcher & Profile */}
+      {/* 2. KHU VỰC BÊN PHẢI: Nút chuyển cỡ chữ nhanh 'Aa' & Avatar người dùng */}
       <View style={styles.rightControls}>
+        {/* Nút 'Aa' mở hộp thoại đổi kích thước chữ */}
         <TouchableOpacity
           onPress={() => setShowFontModal(true)}
           style={styles.fontBtn}
@@ -54,7 +72,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({ title, showBack = false, s
           <Text style={styles.fontBtnText} fixedSize allowFontScaling={false}>Aa</Text>
         </TouchableOpacity>
 
-        {/* Only show profile avatar on main screens (not detail/back screens) */}
+        {/* Avatar tài khoản: Chỉ hiển thị trên các màn hình chính (không có nút Back) */}
         {user && !showBack && (
           <TouchableOpacity
             onPress={() => router.push('/(tabs)/profile' as any)}
@@ -70,7 +88,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({ title, showBack = false, s
         )}
       </View>
 
-      {/* Quick Font Size Switcher Modal */}
+      {/* 3. CỬA SỔ MODAL CHỌN CỠ CHỮ TRỢ NĂNG (ACCESSIBILITY FONT SCALE MODAL) */}
       <Modal visible={showFontModal} animationType="fade" transparent>
         <TouchableOpacity
           style={styles.fontModalOverlay}
