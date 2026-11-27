@@ -1,3 +1,15 @@
+/**
+ * ============================================================================
+ * MODULE: MedicationScreen (Giao diện Lịch Uống Thuốc Ngoại Tuyến)
+ * ============================================================================
+ * Mục đích:
+ * - Trải nghiệm Ngoại tuyến hoàn toàn (Offline-First Medication Management):
+ *   + Người cao tuổi có thể xem danh mục thuốc, đánh dấu đã uống từng viên hoặc theo cữ.
+ *   + Thêm thuốc thủ công hoặc xóa lịch uống mà không cần kết nối mạng.
+ *   + Toàn bộ thay đổi được lưu lập tức vào phần cứng thiết bị bằng `saveMedicationSchedule`.
+ * - Tích hợp chuông báo thức trực quan, rung và giọng đọc trợ lý nhắc nhở giờ uống thuốc.
+ */
+
 import React, { useState, useEffect } from 'react';
 import {
   View,
@@ -77,12 +89,14 @@ export default function MedicationScreen() {
     return () => clearInterval(interval);
   }, []);
 
+  // 1. Chuyển đổi trạng thái Đã uống / Chưa uống (Đồng bộ ngay vào bộ nhớ ngoại tuyến)
   const toggleDose = async (id: string) => {
     const updated = doses.map((d) => (d.id === id ? { ...d, taken: !d.taken } : d));
     setDoses(updated);
     await saveMedicationSchedule(updated);
   };
 
+  // 2. Đánh dấu đã uống toàn bộ thuốc trong 1 cữ (Sáng, Trưa hoặc Tối)
   const markAllInSlotTaken = async (slot: 'morning' | 'noon' | 'evening') => {
     const updated = doses.map((d) => (d.timeSlot === slot ? { ...d, taken: true } : d));
     setDoses(updated);
@@ -91,6 +105,7 @@ export default function MedicationScreen() {
     Alert.alert('Đã hoàn thành! 🎉', 'Bác đã uống đủ thuốc cho cữ này. Chúc bác luôn khỏe mạnh!');
   };
 
+  // 3. Đặt lại trạng thái thuốc cho ngày mới
   const resetDayDoses = async () => {
     Alert.alert(
       'Bắt đầu ngày mới',

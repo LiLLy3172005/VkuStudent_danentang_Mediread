@@ -1,12 +1,25 @@
+/**
+ * ============================================================================
+ * ON-DEVICE AI & SCANNER: ProcessingModal.tsx
+ * ============================================================================
+ * Mục đích:
+ * - Modal hiển thị trạng thái xử lý của chuỗi Pipeline AI y khoa (AI Pipeline Stages).
+ * - Cung cấp phản hồi trực quan theo thời gian thực cho người cao tuổi:
+ *   + Bước 1: Bảo mật - Che thông tin cá nhân PII tự động trước khi phân tích.
+ *   + Bước 2: Nhận dạng quang học OCR (On-Device / Local PaddleOCR) bóc tách bảng số đo.
+ *   + Bước 3: Tra cứu đối chiếu tri thức y khoa RAG & Dược thư Quốc gia.
+ */
+
 import React from 'react';
 import { View, Modal, ActivityIndicator, StyleSheet } from 'react-native';
 import { AppText as Text } from '../common/AppText';
 import { Colors } from '../../theme/colors';
 import { ShieldCheck, Sparkles } from 'lucide-react-native';
 
+// Thuộc tính đầu vào của Modal xử lý AI
 interface ProcessingModalProps {
-  visible: boolean;
-  message?: string;
+  visible: boolean; // Trạng thái ẩn/hiện modal
+  message?: string; // Thông điệp tiến trình động hiển thị cho người dùng
 }
 
 export const ProcessingModal: React.FC<ProcessingModalProps> = ({
@@ -15,26 +28,34 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({
 }) => {
   return (
     <Modal visible={visible} transparent animationType="fade">
+      {/* Lớp nền làm mờ tối màu */}
       <View style={styles.overlay}>
+        {/* Khung card thông báo tiến trình */}
         <View style={styles.card}>
+          {/* Biểu tượng AI phát sáng */}
           <View style={styles.iconCircle}>
             <Sparkles size={32} color={Colors.primary} />
           </View>
 
+          {/* Vòng quay chỉ báo tiến trình đang chạy */}
           <ActivityIndicator size="large" color={Colors.primary} style={{ marginVertical: 14 }} />
 
           <Text style={styles.title}>Đang Xử Lý Tài Liệu</Text>
           <Text style={styles.message}>{message}</Text>
 
+          {/* Hộp giải thích các bước bảo mật & AI theo tiêu chuẩn y khoa */}
           <View style={styles.stepsBox}>
+            {/* Bước 1: Khử định danh PII */}
             <View style={styles.stepRow}>
               <ShieldCheck size={16} color={Colors.primary} />
               <Text style={styles.stepText}>Bảo mật: Che thông tin PII tự động</Text>
             </View>
+            {/* Bước 2: OCR tiếng Việt */}
             <View style={styles.stepRow}>
               <Text style={styles.stepDot}>•</Text>
               <Text style={styles.stepText}>Đọc chữ tiếng Việt bằng PaddleOCR</Text>
             </View>
+            {/* Bước 3: RAG Y khoa */}
             <View style={styles.stepRow}>
               <Text style={styles.stepDot}>•</Text>
               <Text style={styles.stepText}>Tra cứu dược thư & tri thức y khoa RAG</Text>

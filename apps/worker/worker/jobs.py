@@ -1,7 +1,17 @@
 """
-MediRead AI - Background Worker Job Processor
-Orchestrates:
-Image Validation -> PII Masking -> PaddleOCR -> Qwen 2.5 Extraction -> Normalization -> Quality Gate
+============================================================================
+AI PIPELINE ORCHESTRATOR: jobs.py (Điều phối chuỗi xử lý AI nền)
+============================================================================
+Mục đích:
+- Điều phối toàn bộ quy trình AI 7 bước từ lúc nhận ảnh chụp đến khi trả về
+  kết quả y khoa đã được số hóa và giải thích:
+  1. Kiểm tra tính hợp lệ của file ảnh (Image Validation).
+  2. Khử nhiễu & tự động xoay đúng chiều đọc (Sanitize & Orient Image).
+  3. Nhận dạng văn bản OCR bằng PaddleOCR v3 cục bộ.
+  4. Khử định danh bảo mật thông tin cá nhân (PII Masking theo HIPAA/GDPR).
+  5. Bóc tách thông tin có cấu trúc bằng mô hình ngôn ngữ lớn (Qwen 2.5 7B / Gemini).
+  6. Chuẩn hóa chỉ số & gắn cờ cảnh báo sinh lý (Lab Normalization & Quality Gate).
+  7. Tra cứu kho tri thức y khoa RAG & Dược thư Quốc gia để viết lời giải thích dễ hiểu.
 """
 
 import os
@@ -10,7 +20,7 @@ import logging
 from pathlib import Path
 from typing import Dict, Any, Optional
 
-# Load torch first to prevent DLL conflicts with PaddleOCR on Windows
+# Load torch trước để tránh xung đột thư viện DLL với PaddleOCR trên Windows
 try:
     import torch
 except ImportError:
@@ -28,9 +38,9 @@ logger = logging.getLogger("mediread.worker")
 
 def clinical_priority_score(lab) -> float:
     """
-    Ranks lab results by clinical urgency and diagnostic significance.
-    Vital cell counts (RBC, HGB, HCT, PLT, WBC) & primary organ markers (Glucose, Creatinine, AST, ALT)
-    take precedence over secondary RBC indices (RDW, MCV) and minor differential percentages (NEU%, BASO%).
+    Tính điểm ưu tiên lâm sàng: Xếp hạng các chỉ số bất thường theo mức độ nguy cấp y khoa.
+    Các chỉ số sống còn (Hồng cầu RBC, Bạch cầu WBC, Tiểu cầu PLT, Đường huyết Glucose, Men gan AST/ALT,
+    Chức năng thận Creatinin) luôn được ưu tiên giải thích trước cho người bệnh cao tuổi.
     """
     code = (lab.normalized_code or "").upper()
     name_lower = (lab.name or "").lower()
@@ -65,7 +75,7 @@ def clinical_priority_score(lab) -> float:
 
 
 def build_clinical_context(labs: list, target_lab) -> str:
-    """Builds holistic medical context from all lab results to guide the RAG explanation."""
+    """Xây dựng bức tranh toàn cảnh về sức khỏe của bệnh nhân để cung cấp ngữ cảnh y khoa cho mô hình RAG."""
     ctx_parts = []
     # Kiểm tra tổng bạch cầu
     wbc_lab = next((l for l in labs if (l.normalized_code or "").upper() == "WBC" or "số lượng bạch cầu" in (l.name or "").lower()), None)
@@ -89,7 +99,7 @@ def build_clinical_context(labs: list, target_lab) -> str:
 
 
 class DocumentProcessor:
-    """End-to-end document processing pipeline."""
+    """Bộ điều phối xử lý trọn vẹn tài liệu y tế (End-to-End Processing Pipeline)."""
 
     def __init__(
         self,
@@ -110,7 +120,7 @@ class DocumentProcessor:
         work_dir: Optional[str | Path] = None,
     ) -> Dict[str, Any]:
         """
-        Executes complete production pipeline on a local or staged image file.
+        Thực thi toàn bộ 7 bước của quy trình AI trên file ảnh.
         """
         file_path = Path(file_path)
         if not file_path.is_file():
@@ -122,27 +132,27 @@ class DocumentProcessor:
         clean_image_path = work_path / f"clean_{file_path.name}"
         masked_image_path = work_path / f"masked_{file_path.name}"
 
-        # Step 1: Validate file bytes
+        # Bước 1: Kiểm tra tính hợp lệ của file ảnh (magic bytes, dung lượng)
         with open(file_path, "rb") as f:
             data = f.read()
         validation_info = validate_image_bytes(data)
 
-        # Step 2: Sanitize and fix orientation
+        # Bước 2: Chuẩn hóa, khử nhiễu và xoay đúng chiều đọc văn bản
         w, h = sanitize_and_orient_image(file_path, clean_image_path)
 
-        # Step 3: Run OCR
+        # Bước 3: Chạy động cơ OCR PaddleOCR để trích xuất văn bản và bảng số liệu
         ocr_result = self.ocr_engine.process_image(clean_image_path)
         raw_ocr_text = ocr_result["raw_text"]
         ocr_cells = ocr_result["cells"]
         ocr_confidence = ocr_result["confidence"]
 
-        # Step 4: Mask PII using OCR cells and barcode detection
+        # Bước 4: Che thông tin nhạy cảm PII (Tên bệnh nhân, SĐT, Barcode) theo chuẩn y tế
         mask_info = mask_pii_from_image(clean_image_path, masked_image_path, ocr_cells)
 
-        # Step 5: LLM Structured Extraction
+        # Bước 5: Bóc tách thông tin có cấu trúc bằng LLM (Qwen 2.5 7B / Gemini Flash)
         extraction = self.extraction_service.extract(raw_ocr_text, doc_type=doc_type)
 
-        # Step 6: Normalization & Quality Gate
+        # Bước 6: Chuẩn hóa đơn vị đo, kiểm tra khoảng tham chiếu sinh lý học và gắn cờ (HIGH/LOW/NORMAL)
         sex_enum = PatientSex.MALE if patient_sex in ("nam", "male") else (
             PatientSex.FEMALE if patient_sex in ("nu", "female") else PatientSex.UNKNOWN
         )
@@ -159,13 +169,13 @@ class DocumentProcessor:
                 age_group=age_enum,
             )
 
-        # Step 7: Explanations for abnormal indicators (Sắp xếp theo thứ tự ưu tiên lâm sàng)
+        # Bước 7: Giải thích các chỉ số bất thường bằng mô hình RAG y khoa
         explanations = []
         abnormal_labs = [
             lab for lab in normalized_labs
             if str(lab.flag.value if hasattr(lab.flag, "value") else lab.flag).lower() in ("high", "low")
         ]
-        # Sắp xếp theo mức độ ưu tiên lâm sàng: RBC, HGB, HCT, PLT, WBC lên trước
+        # Sắp xếp theo mức độ ưu tiên lâm sàng sống còn
         abnormal_labs.sort(key=clinical_priority_score, reverse=True)
 
         # Nếu không có chỉ số high/low thì mới xét needs_review

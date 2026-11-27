@@ -1,3 +1,16 @@
+/**
+ * ============================================================================
+ * MODULE: ScanScreen (On-Device Acquisition & AI Pipeline Trigger)
+ * ============================================================================
+ * Mục đích:
+ * - Thu nhận hình ảnh tài liệu y tế (phiếu xét nghiệm / đơn thuốc) trực tiếp từ
+ *   phần cứng Camera điện thoại hoặc Thư viện ảnh của người dùng.
+ * - Nén và chuẩn hóa ảnh cục bộ trên thiết bị trước khi đưa vào luồng AI.
+ * - Khởi động chuỗi xử lý AI đa tầng (Bảo mật PII -> OCR y khoa -> RAG & LLM).
+ * - Cơ chế thăm dò bất đồng bộ (Asynchronous Polling) cập nhật tiến trình liên tục
+ *   cho người cao tuổi và chuyển trang ngay khi có kết quả số hóa.
+ */
+
 import React, { useState } from 'react';
 import {
   View,
@@ -33,14 +46,17 @@ export default function ScanScreen() {
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [processingStage, setProcessingStage] = useState<string>('Đang tải ảnh lên máy chủ an toàn...');
 
+  // 1. Thu nhận ảnh từ Camera thiết bị (On-Device Hardware Capture)
   const handlePickCamera = async () => {
     try {
+      // Yêu cầu cấp quyền truy cập Camera phần cứng
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) {
         Alert.alert('Cần quyền máy ảnh', 'Bác vui lòng cho phép ứng dụng dùng máy ảnh để chụp phiếu khám nhé.');
         return;
       }
 
+      // Khởi động Camera với chất lượng nén ảnh tối ưu 90% (vừa rõ nét vừa giảm dung lượng mạng)
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         quality: 0.9,
@@ -54,6 +70,7 @@ export default function ScanScreen() {
     }
   };
 
+  // 2. Thu nhận ảnh từ Thư viện ảnh có sẵn trong máy (Local Photo Gallery)
   const handlePickLibrary = async () => {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
@@ -69,6 +86,7 @@ export default function ScanScreen() {
     }
   };
 
+  // 3. Kích hoạt Pipeline AI số hóa và bóc tách tài liệu y tế
   const handleUploadAndProcess = async () => {
     if (!selectedImage) return;
 
@@ -77,15 +95,16 @@ export default function ScanScreen() {
 
     try {
       const filename = `scan_${Date.now()}.jpg`;
+      // Tải ảnh lên và nhận về Document ID để theo dõi tiến trình
       const uploadRes = await api.uploadDocument(selectedImage, filename, docType);
       const documentId = uploadRes.document_id;
 
-      // Poll document status until worker completes OCR & RAG
-      // Dừng ngay khi document có status 'needs_review', 'confirmed', hoặc đã có kết quả
+      // 4. Cơ chế thăm dò tiến độ xử lý AI (Asynchronous Polling Engine)
+      // Dừng ngay khi Worker hoàn tất OCR & trích xuất xong bảng chỉ số/đơn thuốc
       setProcessingStage('AI đang nhận diện chữ & tra cứu RAG...');
       let attempts = 0;
-      const POLL_INTERVAL_MS = 2500; // 2.5 giây / lần (phản hồi nhanh, không nghẽn)
-      const MAX_POLL_ATTEMPTS = 25;  // tối đa ~60 giây
+      const POLL_INTERVAL_MS = 2500; // Thăm dò định kỳ 2.5 giây / lần để giảm tải mạng
+      const MAX_POLL_ATTEMPTS = 25;  // Giới hạn thời gian tối đa ~60 giây
       let completedDoc = null;
 
       while (attempts < MAX_POLL_ATTEMPTS) {
@@ -93,7 +112,7 @@ export default function ScanScreen() {
         attempts += 1;
         try {
           const checkDoc = await api.getDocument(documentId);
-          // Worker xong khi status là 'needs_review', 'confirmed', 'rejected' hoặc đã có dữ liệu lab/thuốc
+          // Kiểm tra xem dữ liệu đã được số hóa xong chưa
           const hasData = (checkDoc?.lab_results && checkDoc.lab_results.length > 0) ||
                           (checkDoc?.medications && checkDoc.medications.length > 0);
           const isDone = checkDoc && (
@@ -105,20 +124,20 @@ export default function ScanScreen() {
 
           if (isDone) {
             completedDoc = checkDoc;
-            break; // Dừng polling ngay lập tức!
+            break; // Đã xử lý xong -> Thoát vòng lặp ngay lập tức!
           }
-          // Cập nhật thông báo tiến trình cho người dùng
+          // Cập nhật thông báo tiến trình cho người dùng yên tâm chờ đợi
           if (attempts === 2) setProcessingStage('Đang phân tích chỉ số y khoa bằng AI...');
           if (attempts === 5) setProcessingStage('Đang tra cứu giải thích y khoa (RAG)...');
         } catch {
-          // Server đang xử lý, chờ vòng tiếp theo
+          // Máy chủ đang trong quá trình xử lý ngầm, tiếp tục chờ lần thăm dò tiếp theo
         }
       }
 
       setIsProcessing(false);
       setSelectedImage(null);
 
-      // Navigate to detail
+      // Chuyển hướng người dùng sang trang chi tiết kết quả đã được giải thích
       router.push(`/document/${documentId}` as any);
     } catch (e: any) {
       setIsProcessing(false);

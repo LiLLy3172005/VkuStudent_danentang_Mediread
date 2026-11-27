@@ -1,7 +1,15 @@
 """
-MediRead AI - PaddleOCR Production Engine
-Decoupled, lazy-initialized, environment-configurable OCR service.
-Maintains curved-table tracing, angle correction, and layout grouping.
+============================================================================
+AI OCR ENGINE: engine.py (Nhận dạng văn bản quang học y khoa)
+============================================================================
+Mục đích:
+- Động cơ OCR cục bộ On-Premise/Local dựa trên PaddleOCR v3 (Việt hóa).
+- Xử lý ảnh chụp phiếu xét nghiệm và đơn thuốc y tế:
+  + Phát hiện vùng văn bản (Text Detection - det).
+  + Phân loại góc nghiêng (Angle Classification - cls) để tự xoay ảnh thẳng hàng.
+  + Nhận dạng chữ viết & số đo y tế (Text Recognition - rec).
+  + Thuật toán gom cụm hàng đa cột theo dung sai trục Y (Y-tolerance row grouping),
+    tái tạo bảng chỉ số dạng: [Tên xét nghiệm | Kết quả | Trị số tham chiếu | Đơn vị].
 """
 
 import os
@@ -9,14 +17,14 @@ import math
 from pathlib import Path
 from typing import List, Dict, Any, Tuple, Optional
 
-# Disable MKLDNN warning / multithreading lock on Windows
+# Vô hiệu hóa cảnh báo MKLDNN và thiết lập đa luồng an toàn trên môi trường Windows
 os.environ["FLAGS_use_mkldnn"] = "0"
 os.environ["PADDLE_DISABLE_MKLDNN"] = "1"
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 
 def resolve_model_dir(env_var: str, fallback_path: str) -> Optional[str]:
-    """Resolves model path from environment variable with local fallback check."""
+    """Tìm kiếm đường dẫn thư mục model OCR từ biến môi trường hoặc đường dẫn dự phòng cục bộ."""
     custom = os.getenv(env_var)
     if custom and Path(custom).is_dir():
         return str(Path(custom).resolve())
@@ -26,21 +34,21 @@ def resolve_model_dir(env_var: str, fallback_path: str) -> Optional[str]:
 
 
 class OcrEngine:
-    """Wrapper around PaddleOCR with lazy loading and thread safety."""
+    """Lớp bao bọc bộ máy PaddleOCR với cơ chế nạp lười (Lazy-loading) và xử lý đa luồng."""
 
     def __init__(
         self,
         det_dir: Optional[str] = None,
         rec_dir: Optional[str] = None,
         cls_dir: Optional[str] = None,
-        cpu_threads: int = 6,          # Tăng lên 6 threads CPU để xử lý nhanh
+        cpu_threads: int = 6,          # Cấu hình 6 luồng CPU để nhận diện nhanh
         use_angle_cls: bool = False,
         lang: str = "latin",
     ):
+        # Thiết lập đường dẫn tới 3 model cốt lõi của PaddleOCR
         self.det_dir = det_dir or resolve_model_dir(
             "PADDLE_DET_DIR", r"C:\paddle_models\whl\det\en\en_PP-OCRv3_det_infer"
         )
-        # Sử dụng đúng model latin_PP-OCRv3_rec_infer nằm trong C:\paddle_models
         self.rec_dir = rec_dir or resolve_model_dir(
             "PADDLE_REC_DIR", r"C:\paddle_models\whl\rec\latin\latin_PP-OCRv3_rec_infer"
         )
@@ -53,6 +61,7 @@ class OcrEngine:
         self._ocr = None
 
     def _init_model(self):
+        """Khởi tạo mô hình PaddleOCR khi có yêu cầu quét đầu tiên (Lazy Loading để tiết kiệm RAM)."""
         if self._ocr is not None:
             return
 
@@ -72,8 +81,7 @@ class OcrEngine:
         if self.cls_dir:
             kwargs["cls_model_dir"] = self.cls_dir
 
-        # Bảo vệ: không để PaddleOCR rơi về thư mục mặc định ~/.paddleocr
-        # (đường dẫn Windows user có dấu "Lưu Ly" khiến Paddle C++ không mở được file)
+        # Kiểm tra sự tồn tại của model, tránh lỗi đường dẫn tiếng Việt có dấu trên Windows
         missing = [n for n, d in (("det", self.det_dir), ("rec", self.rec_dir), ("cls", self.cls_dir)) if not d]
         if missing:
             raise RuntimeError(
@@ -87,11 +95,11 @@ class OcrEngine:
     def create_default(cls) -> "OcrEngine":
         return cls()
 
-    # ---------------------------------------------------------------- Layout & Grouping
+    # ---------------------------------------------------------------- Bố cục & Gom hàng (Layout & Grouping)
 
     @staticmethod
     def _group_by_y(cells: List[Dict[str, Any]], tol: float) -> List[Dict[str, Any]]:
-        """Simple row grouping: cells with vertical distance < tol share the same row."""
+        """Gom các ô văn bản có độ lệch tọa độ Y nhỏ hơn ngưỡng dung sai (tol) thành một hàng."""
         rows = []
         for c in sorted(cells, key=lambda c: c["y"]):
             if rows and abs(c["y"] - rows[-1]["y"]) < tol:
@@ -104,8 +112,8 @@ class OcrEngine:
     @staticmethod
     def _trace_rows(cells: List[Dict[str, Any]], median_h: float) -> Optional[List[Dict[str, Any]]]:
         """
-        Traces curved/skewed document rows.
-        Begins from the leftmost cell (indicator name) and propagates slope across horizontal span.
+        Dò theo độ cong/nghiêng của dòng văn bản khi người dùng chụp ảnh bị cong mép giấy.
+        Bắt đầu từ ô ngoài cùng bên trái (Tên chỉ số) và lan truyền góc nghiêng sang các ô kết quả bên phải.
         """
         if len(cells) < 12:
             return None
@@ -146,13 +154,15 @@ class OcrEngine:
 
     def process_image(self, image_path: str | Path) -> Dict[str, Any]:
         """
-        Runs PaddleOCR on image, groups rows, and returns structured result.
+        Hàm chính: Thực thi OCR trên file ảnh, căn chỉnh góc nghiêng và trả về văn bản dạng bảng có cấu trúc.
         """
         image_path = str(image_path)
         if not os.path.exists(image_path):
             raise FileNotFoundError(f"Image not found: {image_path}")
 
+        # Khởi động mô hình nếu chưa nạp
         self._init_model()
+        # Chạy dự đoán OCR trích xuất tọa độ bounding box và text
         raw_result = self._ocr.ocr(image_path, cls=self.use_angle_cls)
 
         if not raw_result or not raw_result[0]:
@@ -171,6 +181,7 @@ class OcrEngine:
             except (TypeError, ValueError, IndexError):
                 continue
 
+            # Lọc bỏ các khối chữ có độ tin cậy quá thấp (< 25%)
             if conf < 0.25:
                 continue
 
@@ -188,7 +199,7 @@ class OcrEngine:
             }
             cells.append(cell_entry)
 
-            # Angle estimation for long text blocks
+            # Ước tính góc nghiêng của các dòng chữ dài để tự động xoay phẳng
             try:
                 dx, dy = box[1][0] - box[0][0], box[1][1] - box[0][1]
                 if dx > 3 * (max(ys) - min(ys)) and dx > 0:
@@ -207,25 +218,27 @@ class OcrEngine:
 
         avg_conf = sum(confidences) / len(confidences) if confidences else 0.0
 
-        # Skew angle correction
+        # Hiệu chỉnh góc nghiêng (Skew Angle Correction)
         if angles:
             a = sorted(angles)[len(angles) // 2]
-            a = max(-0.26, min(0.26, a))  # max ~15 degrees
+            a = max(-0.26, min(0.26, a))  # Giới hạn góc nghiêng tối đa ~15 độ
             if abs(a) > 0.004:
                 cos_a, sin_a = math.cos(a), math.sin(a)
                 for c in cells:
                     c["y"] = c["y"] * cos_a - c["cx"] * sin_a
 
+        # Sắp xếp các ô từ trên xuống dưới theo trục Y
         cells.sort(key=lambda c: c["y"])
         median_h = sorted(c["h"] for c in cells)[len(cells) // 2]
         tol = 0.6 * median_h
 
-        # Attempt curvature-aware row tracing, fallback to y grouping
+        # Gom ô thành các hàng của bảng chỉ số
         rows = self._trace_rows(cells, median_h)
         if rows is None:
             rows = self._group_by_y(cells, tol)
         rows.sort(key=lambda r: r["y"])
 
+        # Ghép các cột trong cùng 1 hàng bằng ký tự phân tách ' | '
         formatted_rows = []
         for r in rows:
             sorted_cells = sorted(r["cells"], key=lambda c: c["x"])
@@ -234,6 +247,7 @@ class OcrEngine:
                 formatted_rows.append(row_str)
 
         raw_text = "\n".join(formatted_rows)
+        # Gắn cờ cảnh báo nếu chất lượng ảnh mờ hoặc độ tin cậy thấp (< 60%)
         needs_review = avg_conf < 0.60 or len(formatted_rows) < 2
 
         return {

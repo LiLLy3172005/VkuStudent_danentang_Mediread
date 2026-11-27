@@ -1,3 +1,17 @@
+/**
+ * ============================================================================
+ * SERVICE: ApiService (Network & Offline-Resilient Communication Engine)
+ * ============================================================================
+ * Mục đích:
+ * - Cầu nối giao tiếp mạng giữa ứng dụng di động và hệ thống máy chủ MediRead AI.
+ * - Khả năng chống chịu sự cố mạng (Offline Resilience):
+ *   + Tự động lưu cấu hình URL máy chủ và JWT Auth Token vào SecureStore bảo mật.
+ *   + Quản lý thời gian chờ (Timeout Controller) thông minh bằng AbortController,
+ *     ngăn chặn treo giao diện người dùng khi mạng chập chờn hoặc rớt kết nối.
+ *   + Tính năng kiểm tra kết nối mạng (Network Health-Check `testConnection`).
+ *   + Hỗ trợ upload ảnh đa nền tảng (Native FileSystem & Web FormData).
+ */
+
 import * as SecureStore from 'expo-secure-store';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform } from 'react-native';
@@ -6,7 +20,7 @@ import { DocumentDetail, DocumentSummary, Profile, CareLink } from '../types';
 const TOKEN_KEY = 'mediread_auth_token';
 const SERVER_URL_KEY = 'mediread_server_url';
 
-// Default Public Cloud URL for APK builds (fallback to Permanent Static Ngrok URL)
+// Đường dẫn API Cloud mặc định khi phát hành bản build APK
 export const DEFAULT_API_URL = (
   process.env.EXPO_PUBLIC_API_URL || 'https://supersulfureted-superciliously-kasen.ngrok-free.dev'
 ).trim().replace(/\/+$/, '');
@@ -19,10 +33,12 @@ class ApiService {
     this.init();
   }
 
+  // Khởi tạo đọc cấu hình mạng và mã token từ bộ nhớ ngoại tuyến
   async init() {
     await Promise.all([this.initUrl(), this.initToken()]);
   }
 
+  // Khôi phục URL máy chủ đã lưu trong SecureStore
   async initUrl(): Promise<string> {
     try {
       if (Platform.OS !== 'web') {
@@ -37,6 +53,7 @@ class ApiService {
     return this.baseUrl;
   }
 
+  // Cập nhật và lưu lại địa chỉ máy chủ vào bộ nhớ ngoại tuyến
   async setBaseUrl(url: string) {
     const cleanUrl = url.trim().replace(/\/+$/, '');
     this.baseUrl = cleanUrl;
@@ -53,10 +70,14 @@ class ApiService {
     return this.baseUrl;
   }
 
+  /**
+   * Kiểm tra tình trạng kết nối mạng tới Server (Health-Check & Timeout 4s)
+   * Giúp ứng dụng xác định ngay lập tức thiết bị có đang online hay offline.
+   */
   async testConnection(targetUrl?: string): Promise<{ success: boolean; message: string; count?: number }> {
     const url = (targetUrl || this.baseUrl).replace(/\/+$/, '') + '/api/v1/auth/accounts';
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+    const timeout = setTimeout(() => controller.abort(), 4000); // Tự động ngắt sau 4 giây nếu mất mạng
     try {
       const res = await fetch(url, { signal: controller.signal });
       clearTimeout(timeout);
