@@ -18,13 +18,15 @@ services:
 
   api:
     build:
-      context: ../apps/api
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: apps/api/Dockerfile
     restart: unless-stopped
     env_file: ../.env
     environment:
       - APP_ENV=production
       - OLLAMA_BASE_URL=http://ollama:11434
+    volumes:
+      - storage_data:/app/storage
     networks:
       - private
       - edge

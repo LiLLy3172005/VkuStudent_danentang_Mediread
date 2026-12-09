@@ -1,4 +1,4 @@
-# MediRead AI - Backend API Production Dockerfile
+# MediRead AI - Backend API Production Dockerfile (build context: repo root)
 FROM python:3.10-slim AS builder
 
 WORKDIR /app
@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY apps/api/requirements.txt .
 RUN pip install --no-cache-dir --user -r requirements.txt
 
 # Final Runtime Stage
@@ -16,14 +16,19 @@ FROM python:3.10-slim AS runner
 
 WORKDIR /app
 
-RUN useradd -m -u 1001 appuser
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd -m -u 1001 appuser
 
 COPY --from=builder /root/.local /home/appuser/.local
 ENV PATH=/home/appuser/.local/bin:$PATH
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONPATH=/app
 
-COPY app/ ./app/
-COPY --chown=appuser:appuser storage/ ./storage/
+COPY apps/api/app/ ./app/
+COPY apps/worker/worker/ ./worker/
+RUN mkdir -p /app/storage && chown -R appuser:appuser /app/storage
 
 USER appuser
 
