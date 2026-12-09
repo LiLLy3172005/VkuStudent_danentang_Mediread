@@ -21,7 +21,12 @@ if _WORKER_PATH.is_dir() and str(_WORKER_PATH) not in sys.path:
     sys.path.insert(0, str(_WORKER_PATH))
 
 # SlowAPI Limiter configured with client remote address
-limiter = Limiter(key_func=get_remote_address, default_limits=[settings.RATE_LIMIT_DEFAULT])
+# Pass config_filename="" so Starlette Config does not re-open UTF-8 .env using Windows cp1258
+limiter = Limiter(
+    key_func=get_remote_address,
+    default_limits=[settings.RATE_LIMIT_DEFAULT],
+    config_filename="",
+)
 
 
 def sanitize_filename(filename: str) -> str:
