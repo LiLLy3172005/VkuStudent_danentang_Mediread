@@ -499,13 +499,7 @@ class SupabaseService:
                 except ValueError:
                     pass
 
-                # 2. Prefix match (e.g. "600823")
-                if not patient_profile and len(clean_code) >= 4:
-                    res = self._client.table("profiles").select("*").ilike("id", f"{clean_code}%").execute()
-                    if res.data:
-                        patient_profile = res.data[0]
-
-                # 3. Phone match in user_credentials
+                # 2. Phone match in user_credentials (exact UUID prefix lookup removed for security)
                 if not patient_profile:
                     try:
                         cred = self._client.table("user_credentials").select("user_id").eq("phone", clean_code).execute()
@@ -520,8 +514,9 @@ class SupabaseService:
                 logger.error("Supabase profile lookup failed: %s", exc)
 
         if not patient_profile:
-            # Fallback for demo
-            if clean_code.lower().startswith("11111111") or clean_code.upper().startswith("600823"):
+            # Fallback for demo mode ONLY (development, local, test)
+            is_demo = settings.APP_ENV.lower() in ("development", "local", "test")
+            if is_demo and (clean_code.lower().startswith("11111111") or clean_code.upper().startswith("600823")):
                 patient_profile = {
                     "id": clean_code if len(clean_code) == 36 else "11111111-1111-1111-1111-111111111111",
                     "full_name": "Bác Trần Văn Minh (Bệnh nhân)",
@@ -556,7 +551,7 @@ class SupabaseService:
             "caregiver_id": caregiver_str,
             "caregiver_name": caregiver_name,
             "caregiver_phone": caregiver_phone,
-            "status": "accepted",
+            "status": "pending",
             "created_at": datetime.utcnow().isoformat(),
         }
 
@@ -565,14 +560,19 @@ class SupabaseService:
                 existing = self._client.table("care_links").select("*").eq("patient_id", str(patient_id)).eq("caregiver_id", caregiver_str).execute()
                 if existing.data:
                     link_id_existing = existing.data[0]["id"]
-                    self._client.table("care_links").update({"status": "accepted"}).eq("id", link_id_existing).execute()
+                    existing_status = existing.data[0].get("status", "pending")
+                    if existing_status != "accepted":
+                        self._client.table("care_links").update({"status": "pending"}).eq("id", link_id_existing).execute()
+                        link_data["status"] = "pending"
+                    else:
+                        link_data["status"] = "accepted"
                     link_data["id"] = link_id_existing
                 else:
                     self._client.table("care_links").insert({
                         "id": str(link_id),
                         "patient_id": str(patient_id),
                         "caregiver_id": caregiver_str,
-                        "status": "accepted",
+                        "status": "pending",
                     }).execute()
             except Exception as exc:
                 logger.error("Supabase insert care_link failed: %s", exc)

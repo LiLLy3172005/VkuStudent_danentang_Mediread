@@ -38,8 +38,14 @@ async def connect_by_code_or_qr(
             code_str=req.code,
         )
         patient_name = result["patient"].get("full_name", "Người thân")
+        link_status = result["link"].get("status", "pending")
+        msg = (
+            f"Đã kết nối với hồ sơ của {patient_name}!"
+            if link_status == "accepted"
+            else f"Đã gửi yêu cầu kết nối tới {patient_name}. Vui lòng chờ người bệnh chấp nhận."
+        )
         return {
-            "message": f"Đã kết nối thành công với hồ sơ của {patient_name}!",
+            "message": msg,
             "link": result["link"],
             "patient": result["patient"],
         }
