@@ -75,15 +75,14 @@ class ApiService {
    * Giúp ứng dụng xác định ngay lập tức thiết bị có đang online hay offline.
    */
   async testConnection(targetUrl?: string): Promise<{ success: boolean; message: string; count?: number }> {
-    const url = (targetUrl || this.baseUrl).replace(/\/+$/, '') + '/api/v1/auth/accounts';
+    const url = (targetUrl || this.baseUrl).replace(/\/+$/, '') + '/health/live';
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000); // Tự động ngắt sau 4 giây nếu mất mạng
     try {
       const res = await fetch(url, { signal: controller.signal });
       clearTimeout(timeout);
       if (res.ok) {
-        const data = await res.json();
-        return { success: true, message: `Kết nối thành công! Đã tìm thấy ${Array.isArray(data) ? data.length : 0} hồ sơ.`, count: data.length };
+        return { success: true, message: 'Kết nối máy chủ thành công!' };
       }
       return { success: false, message: `Máy chủ phản hồi mã lỗi HTTP ${res.status}` };
     } catch (e: any) {

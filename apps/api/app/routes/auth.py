@@ -7,7 +7,7 @@ import uuid
 import bcrypt
 from typing import Optional, List
 from pydantic import BaseModel, Field
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 import logging
 
 from app.auth import (
@@ -78,14 +78,39 @@ def _credentials_table_available() -> bool:
 
 @router.get("/accounts", response_model=List[AccountSummary])
 @limiter.limit(settings.RATE_LIMIT_AUTH)
-async def list_available_accounts(request: Request):
+async def list_available_accounts(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+):
     """
-    Returns available demonstration profiles in the system.
-    Enables instant 1-click evaluation for judges/graduating committee across multiple patients and caregivers.
+    Returns accounts accessible to the caller.
+    In production (outside demo mode), requires a valid Bearer JWT and returns ONLY
+    the authenticated user's own profile plus accepted care-linked profiles.
     """
+    current_user: Optional[AuthenticatedUser] = None
+    if not _is_demo_mode():
+        current_user = get_current_user(authorization)
+
     if db_service.is_connected() and db_service._client:
         try:
-            res = db_service._client.table("profiles").select("*").order("role").execute()
+            if current_user is not None:
+                allowed_ids = {str(current_user.id)}
+                links = await db_service.get_care_links(current_user.id)
+                for link in links:
+                    if link.get("status") == "accepted":
+                        if link.get("patient_id"):
+                            allowed_ids.add(str(link["patient_id"]))
+                        if link.get("caregiver_id"):
+                            allowed_ids.add(str(link["caregiver_id"]))
+                res = (
+                    db_service._client.table("profiles")
+                    .select("*")
+                    .in_("id", list(allowed_ids))
+                    .order("role")
+                    .execute()
+                )
+            else:
+                res = db_service._client.table("profiles").select("*").order("role").execute()
             if res.data:
                 return [
                     AccountSummary(
@@ -99,6 +124,9 @@ async def list_available_accounts(request: Request):
                 ]
         except Exception as exc:
             logger.warning("Could not fetch accounts from Supabase: %s", exc)
+
+    if not _is_demo_mode():
+        return []
 
     return [
         AccountSummary(
