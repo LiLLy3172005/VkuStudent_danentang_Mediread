@@ -6,6 +6,7 @@ Uses pydantic-settings to validate production environment variables.
 import os
 from pathlib import Path
 from typing import List
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -33,7 +34,7 @@ class Settings(BaseSettings):
     SUPABASE_URL: str = "https://your-project.supabase.co"
     SUPABASE_ANON_KEY: str = "your-anon-key"
     SUPABASE_SERVICE_ROLE_KEY: str = ""
-    SUPABASE_JWT_SECRET: str = "super-secret-jwt-key-min-32-chars-long"
+    SUPABASE_JWT_SECRET: str = ""
 
     GEMINI_API_KEY: str = ""
 
@@ -65,6 +66,15 @@ class Settings(BaseSettings):
     RATE_LIMIT_SCAN: str = "10/minute"
     RATE_LIMIT_AUTH: str = "20/minute"
     RATE_LIMIT_AI: str = "20/minute"
+
+    @model_validator(mode="after")
+    def validate_jwt_secret(self) -> "Settings":
+        if self.APP_ENV.lower() not in ("development", "local", "test"):
+            if not self.SUPABASE_JWT_SECRET or len(self.SUPABASE_JWT_SECRET) < 32:
+                raise ValueError(
+                    "SUPABASE_JWT_SECRET must be set and at least 32 characters outside demo mode."
+                )
+        return self
 
 
 settings = Settings()
