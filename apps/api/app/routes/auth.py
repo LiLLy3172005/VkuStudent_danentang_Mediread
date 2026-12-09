@@ -303,60 +303,81 @@ async def register(request: Request, req: RegisterRequest):
 
     user_uuid = None
 
-    # If Supabase is connected, create real user in Supabase Auth & update profile
-    if db_service.is_connected() and db_service._client:
+    # Supabase must be connected to register real users (never fabricate UUID or mint token on failure)
+    if not (db_service.is_connected() and db_service._client):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Hệ thống cơ sở dữ liệu chưa sẵn sàng. Không thể đăng ký tài khoản lúc này.",
+        )
+
+    if clean_phone:
+        try:
+            existing_cred = db_service._client.table("user_credentials").select("user_id").eq("phone", clean_phone).limit(1).execute()
+            if existing_cred.data:
+                raise HTTPException(status_code=400, detail="Số điện thoại này đã được đăng ký. Vui lòng đăng nhập.")
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("Failed to check existing phone credentials: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Không thể kiểm tra thông tin đăng ký lúc này.",
+            )
+
+    try:
+        # 1. Create Supabase Auth user via Admin API
+        auth_res = db_service._client.auth.admin.create_user({
+            "email": email,
+            "email_confirm": True,
+            "user_metadata": {
+                "full_name": clean_name,
+                "role": req.role,
+            },
+        })
+        if not auth_res or not auth_res.user:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Không thể tạo tài khoản người dùng trên hệ thống xác thực.",
+            )
+        user_uuid = uuid.UUID(auth_res.user.id)
+
+        # 2. Update profile fields (sex, birth_year, role)
+        db_service._client.table("profiles").upsert({
+            "id": str(user_uuid),
+            "full_name": clean_name,
+            "sex": req.sex,
+            "birth_year": req.birth_year,
+            "role": req.role,
+        }).execute()
+
+        # 3. Store bcrypt hash in user_credentials (required when phone is provided)
         if clean_phone:
+            db_service._client.table("user_credentials").upsert({
+                "user_id": str(user_uuid),
+                "phone": clean_phone,
+                "password_hash": password_hash,
+            }).execute()
+            logger.info("Stored password hash for user %s in user_credentials", user_uuid)
+
+        logger.info("Successfully registered user %s (%s) in Supabase", clean_name, user_uuid)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Supabase user registration error: %s", exc)
+        # Best-effort rollback of partially created auth user
+        if user_uuid:
             try:
-                existing_cred = db_service._client.table("user_credentials").select("user_id").eq("phone", clean_phone).limit(1).execute()
-                if existing_cred.data:
-                    raise HTTPException(status_code=400, detail="Số điện thoại này đã được đăng ký. Vui lòng đăng nhập.")
-            except HTTPException:
-                raise
+                db_service._client.table("profiles").delete().eq("id", str(user_uuid)).execute()
             except Exception:
                 pass
-
-        try:
-            # 1. Create Supabase Auth user via Admin API
-            auth_res = db_service._client.auth.admin.create_user({
-                "email": email,
-                "email_confirm": True,
-                "user_metadata": {
-                    "full_name": clean_name,
-                    "role": req.role,
-                },
-            })
-            if auth_res and auth_res.user:
-                user_uuid = uuid.UUID(auth_res.user.id)
-
-                # 2. Update profile fields (sex, birth_year, role)
-                db_service._client.table("profiles").upsert({
-                    "id": str(user_uuid),
-                    "full_name": clean_name,
-                    "sex": req.sex,
-                    "birth_year": req.birth_year,
-                    "role": req.role,
-                }).execute()
-
-                # 3. Store bcrypt hash in user_credentials
-                if clean_phone:
-                    try:
-                        db_service._client.table("user_credentials").upsert({
-                            "user_id": str(user_uuid),
-                            "phone": clean_phone,
-                            "password_hash": password_hash,
-                        }).execute()
-                        logger.info("Stored password hash for user %s in user_credentials", user_uuid)
-                    except Exception as cred_exc:
-                        logger.warning(
-                            "Could not store user_credentials: %s", cred_exc
-                        )
-
-                logger.info("Successfully registered user %s (%s) in Supabase", clean_name, user_uuid)
-        except Exception as exc:
-            logger.error("Supabase user registration error: %s", exc)
-            user_uuid = user_uuid or uuid.uuid4()
-    else:
-        user_uuid = uuid.uuid4()
+            try:
+                db_service._client.auth.admin.delete_user(str(user_uuid))
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Đăng ký tài khoản thất bại. Vui lòng thử lại sau.",
+        )
 
     token = create_access_token(
         user_id=user_uuid,
