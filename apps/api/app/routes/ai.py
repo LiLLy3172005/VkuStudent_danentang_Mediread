@@ -211,30 +211,36 @@ async def chat_doctor_ai(
     if req.document_id:
         try:
             doc = await db_service.get_document(req.document_id, current_user.id)
-            if doc:
-                facility = doc.get("facility_name") or "Cơ sở y tế"
-                issued = doc.get("issued_date") or ""
-                doc_context_parts = [f"Bệnh viện: {facility}"]
-                if issued:
-                    doc_context_parts.append(f"Ngày khám: {issued}")
-
-                if doc.get("lab_results"):
-                    labs_str = "; ".join(
-                        f"{l.get('name')}: {l.get('value_num') or l.get('value_text')} {l.get('unit', '')} (Chuẩn: {l.get('reference_range_used', '')}, Đánh giá: {l.get('flag', '')})"
-                        for l in doc["lab_results"][:8]
-                    )
-                    doc_context_parts.append(f"Kết quả xét nghiệm: {labs_str}")
-
-                if doc.get("medications"):
-                    meds_str = "; ".join(
-                        f"{m.get('name')} {m.get('dosage', '')} - {m.get('instructions', '')}"
-                        for m in doc["medications"][:5]
-                    )
-                    doc_context_parts.append(f"Đơn thuốc kê: {meds_str}")
-
-                doc_context = "\n".join(doc_context_parts)
+        except PermissionError:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="access_denied")
         except Exception as exc:
             logger.warning("Could not pull doc context: %s", exc)
+            doc = None
+
+        if doc:
+            if not await db_service.can_access_document(doc.get("user_id"), current_user.id):
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="access_denied")
+            facility = doc.get("facility_name") or "Cơ sở y tế"
+            issued = doc.get("issued_date") or ""
+            doc_context_parts = [f"Bệnh viện: {facility}"]
+            if issued:
+                doc_context_parts.append(f"Ngày khám: {issued}")
+
+            if doc.get("lab_results"):
+                labs_str = "; ".join(
+                    f"{l.get('name')}: {l.get('value_num') or l.get('value_text')} {l.get('unit', '')} (Chuẩn: {l.get('reference_range_used', '')}, Đánh giá: {l.get('flag', '')})"
+                    for l in doc["lab_results"][:8]
+                )
+                doc_context_parts.append(f"Kết quả xét nghiệm: {labs_str}")
+
+            if doc.get("medications"):
+                meds_str = "; ".join(
+                    f"{m.get('name')} {m.get('dosage', '')} - {m.get('instructions', '')}"
+                    for m in doc["medications"][:5]
+                )
+                doc_context_parts.append(f"Đơn thuốc kê: {meds_str}")
+
+            doc_context = "\n".join(doc_context_parts)
 
     # 2. Retrieve relevant chunks from local RAG KB
     rag_context = search_local_rag(user_query)

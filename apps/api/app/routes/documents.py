@@ -125,14 +125,7 @@ async def list_documents(
     """Lists past documents belonging to current user or linked elderly patient."""
     target_user_id = current_user.id
     if patient_id and patient_id != current_user.id:
-        care_links = await db_service.get_care_links(current_user.id)
-        is_caregiver = any(
-            str(link.get("patient_id")) == str(patient_id)
-            and str(link.get("caregiver_id")) == str(current_user.id)
-            and link.get("status") == "accepted"
-            for link in care_links
-        )
-        if not is_caregiver:
+        if not await db_service.can_access_document(patient_id, current_user.id):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="access_denied_to_patient_records")
         target_user_id = patient_id
 
@@ -146,22 +139,15 @@ async def get_document_detail(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """Gets full extraction, OCR confidence, lab results, and RAG explanations."""
-    doc = await db_service.get_document(document_id, current_user.id)
+    try:
+        doc = await db_service.get_document(document_id, current_user.id)
+    except PermissionError:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="access_denied")
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="document_not_found")
 
-    # Verify ownership or caregiver access
-    if str(doc["user_id"]) != str(current_user.id):
-        # Check caregiver link
-        care_links = await db_service.get_care_links(current_user.id)
-        is_caregiver = any(
-            str(link["patient_id"]) == str(doc["user_id"])
-            and str(link["caregiver_id"]) == str(current_user.id)
-            and link["status"] == "accepted"
-            for link in care_links
-        )
-        if not is_caregiver:
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="access_denied")
+    if not await db_service.can_access_document(doc.get("user_id"), current_user.id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="access_denied")
 
     return doc
 
@@ -173,7 +159,10 @@ async def confirm_document_results(
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
     """User reviews and accepts/modifies the draft OCR extraction."""
-    doc = await db_service.get_document(document_id, current_user.id)
+    try:
+        doc = await db_service.get_document(document_id, current_user.id)
+    except PermissionError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="document_not_found_or_unauthorized")
     if not doc or str(doc["user_id"]) != str(current_user.id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="document_not_found_or_unauthorized")
 

@@ -135,13 +135,30 @@ class SupabaseService:
             except Exception as exc:
                 logger.error("Supabase update document status failed: %s", exc)
 
+    async def can_access_document(self, doc_user_id: Any, user_id: uuid.UUID) -> bool:
+        """Return True if user_id owns the document or is an accepted caregiver of the owner."""
+        if not doc_user_id:
+            return False
+        if str(doc_user_id) == str(user_id):
+            return True
+        care_links = await self.get_care_links(user_id)
+        return any(
+            str(link.get("patient_id")) == str(doc_user_id)
+            and str(link.get("caregiver_id")) == str(user_id)
+            and link.get("status") == "accepted"
+            for link in care_links
+        )
+
     async def get_document(self, document_id: uuid.UUID, user_id: uuid.UUID) -> Optional[Dict[str, Any]]:
         doc_id_str = str(document_id)
+        doc: Optional[Dict[str, Any]] = None
         if self._client:
             try:
                 res = self._client.table("documents").select("*").eq("id", doc_id_str).execute()
                 if res.data:
                     doc = res.data[0]
+                    if not await self.can_access_document(doc.get("user_id"), user_id):
+                        raise PermissionError("access_denied")
                     # Fetch lab results, medications, and explanations
                     labs = self._client.table("lab_results").select("*").eq("document_id", doc_id_str).execute()
                     meds = self._client.table("medications").select("*").eq("document_id", doc_id_str).execute()
@@ -167,10 +184,15 @@ class SupabaseService:
                     doc["medications"] = meds.data or []
                     doc["explanations"] = normalized_exps
                     return doc
+            except PermissionError:
+                raise
             except Exception as exc:
                 logger.error("Supabase get document failed: %s", exc)
 
-        return self._mock_documents.get(doc_id_str)
+        mock_doc = self._mock_documents.get(doc_id_str)
+        if mock_doc and not await self.can_access_document(mock_doc.get("user_id"), user_id):
+            raise PermissionError("access_denied")
+        return mock_doc
 
     async def list_documents(self, user_id: uuid.UUID, limit: int = 20) -> List[Dict[str, Any]]:
         user_str = str(user_id)
