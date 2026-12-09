@@ -58,6 +58,13 @@ class LoginResponse(BaseModel):
     profile: Optional[dict] = None
 
 
+DEMO_ENVS = ("development", "local", "test")
+
+
+def _is_demo_mode() -> bool:
+    return settings.APP_ENV.lower() in DEMO_ENVS
+
+
 def _credentials_table_available() -> bool:
     """Check if user_credentials table exists (cached per process life)."""
     if not (db_service.is_connected() and db_service._client):
@@ -124,8 +131,13 @@ async def login(request: Request, req: LoginRequest):
     user_sex = None
     user_birth_year = None
 
-    # Case 1: Direct user_id selection (1-tap login from accounts list)
+    # Case 1: Direct user_id selection (1-tap login from accounts list - demo mode only)
     if req.user_id:
+        if not _is_demo_mode():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Đăng nhập không cần mật khẩu không được phép ở môi trường production.",
+            )
         try:
             target_uuid = uuid.UUID(req.user_id)
         except ValueError:
@@ -195,8 +207,13 @@ async def login(request: Request, req: LoginRequest):
                     detail="Không thể xác thực tài khoản lúc này.",
                 )
 
-    # Fallback to deterministic default UUID only when logging in via 1-tap demo account
+    # Fallback to deterministic default UUID only when in demo mode
     if not target_uuid:
+        if not _is_demo_mode():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Vui lòng đăng nhập bằng số điện thoại và mật khẩu hợp lệ.",
+            )
         target_uuid = DEMO_CAREGIVER_UUID if req.role == "caregiver" else DEMO_PATIENT_UUID
 
     if not user_name:
