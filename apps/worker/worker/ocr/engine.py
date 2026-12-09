@@ -65,12 +65,33 @@ class OcrEngine:
         if self._ocr is not None:
             return
 
+        # PaddlePaddle 3.x enables PIR/OneDNN fused_conv2d passes that break PP-OCRv3 inference
+        # models loaded via paddleocr 2.7.x; ensure legacy executor without broken IR fusion.
+        try:
+            import paddle.inference as paddle_infer
+
+            if not getattr(paddle_infer.create_predictor, "_mediread_compat_patched", False):
+                _orig_create_predictor = paddle_infer.create_predictor
+
+                def _compat_create_predictor(cfg):
+                    if hasattr(cfg, "enable_new_ir"):
+                        cfg.enable_new_ir(False)
+                    if hasattr(cfg, "disable_mkldnn") and os.getenv("PADDLE_ENABLE_MKLDNN", "false").lower() != "true":
+                        cfg.disable_mkldnn()
+                    cfg.switch_ir_optim(False)
+                    return _orig_create_predictor(cfg)
+
+                _compat_create_predictor._mediread_compat_patched = True
+                paddle_infer.create_predictor = _compat_create_predictor
+        except Exception:
+            pass
+
         from paddleocr import PaddleOCR
 
         kwargs: Dict[str, Any] = {
             "use_angle_cls": self.use_angle_cls,
             "lang": self.lang,
-            "enable_mkldnn": True,
+            "enable_mkldnn": os.getenv("PADDLE_ENABLE_MKLDNN", "false").lower() == "true",
             "cpu_threads": self.cpu_threads,
             "show_log": False,
         }
