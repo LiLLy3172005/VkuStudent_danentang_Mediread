@@ -20,10 +20,22 @@ function getAuthHeader(): Record<string, string> {
     'ngrok-skip-browser-warning': '69420',
   };
   if (typeof window !== 'undefined') {
-    const token = localStorage.getItem('mediread_jwt_token') || 'demo_token';
-    headers['Authorization'] = `Bearer ${token}`;
+    const token = localStorage.getItem('mediread_jwt_token');
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
   }
   return headers;
+}
+
+function handleUnauthorized(status: number): void {
+  if (status === 401 && typeof window !== 'undefined') {
+    localStorage.removeItem('mediread_jwt_token');
+    localStorage.removeItem('mediread_user');
+    if (!window.location.pathname.startsWith('/login')) {
+      window.location.href = '/login';
+    }
+  }
 }
 
 const MEDICATION_SCHEDULE_STORAGE_KEY = 'mediread_medication_schedule_v2';
@@ -33,9 +45,7 @@ export const api = {
   async getAccounts(): Promise<AccountSummary[]> {
     const baseUrl = getApiBaseUrl();
     const res = await fetch(`${baseUrl}/api/v1/auth/accounts`, {
-      headers: {
-        'ngrok-skip-browser-warning': '69420',
-      },
+      headers: getAuthHeader(),
     }).catch(() => null);
     if (!res || !res.ok) return [];
     return res.json();
@@ -171,7 +181,10 @@ export const api = {
     const res = await fetch(url, {
       headers: getAuthHeader(),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      handleUnauthorized(res.status);
+      return [];
+    }
     return res.json();
   },
 
@@ -184,7 +197,10 @@ export const api = {
     const res = await fetch(`${baseUrl}/api/v1/documents/${id}`, {
       headers: getAuthHeader(),
     });
-    if (!res.ok) throw new Error('Không tìm thấy tài liệu');
+    if (!res.ok) {
+      handleUnauthorized(res.status);
+      throw new Error('Không tìm thấy tài liệu');
+    }
     return res.json();
   },
 
@@ -217,7 +233,10 @@ export const api = {
     const res = await fetch(`${baseUrl}/api/v1/care-links`, {
       headers: getAuthHeader(),
     });
-    if (!res.ok) return [];
+    if (!res.ok) {
+      handleUnauthorized(res.status);
+      return [];
+    }
     return res.json();
   },
 

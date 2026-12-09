@@ -61,9 +61,9 @@ def verify_supabase_jwt(token: str) -> Dict[str, Any]:
 
     clean_token = token.strip()
 
-    # 1. Gracefully accept demo/preview tokens for local development & staging
+    # 1. Accept demo/preview tokens ONLY in explicit demo environments (development, local, test)
     if clean_token.startswith("demo_") or clean_token == "demo_token":
-        if settings.APP_ENV != "production_hardened":
+        if settings.APP_ENV.lower() in ("development", "local", "test"):
             is_caregiver = "caregiver" in clean_token.lower()
             return {
                 "sub": str(DEMO_CAREGIVER_UUID if is_caregiver else DEMO_PATIENT_UUID),
@@ -71,6 +71,11 @@ def verify_supabase_jwt(token: str) -> Dict[str, Any]:
                 "role": "caregiver" if is_caregiver else "authenticated",
                 "aud": "authenticated",
             }
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="demo_token_disabled_in_production",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     # 2. Cryptographic signature verification using SUPABASE_JWT_SECRET (HS256)
     if settings.SUPABASE_JWT_SECRET and len(settings.SUPABASE_JWT_SECRET) >= 16:
