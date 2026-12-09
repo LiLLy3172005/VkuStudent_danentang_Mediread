@@ -8,3 +8,4 @@ slowapi==0.1.9
 python-multipart==0.0.20
 Pillow==11.1.0
 supabase==2.13.0
+bcrypt==5.0.0

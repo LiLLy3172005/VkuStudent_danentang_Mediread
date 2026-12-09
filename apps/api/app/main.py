@@ -2,7 +2,10 @@
 MediRead AI - Production FastAPI Application
 Senior Architecture: Modular, Async, Decoupled Worker, Rate-Limited, Secure.
 """
-import torch 
+try:
+    import torch  # noqa: F401 - optional preload for Windows PaddleOCR DLL ordering
+except ImportError:
+    torch = None
 import sys
 import time
 import uuid
