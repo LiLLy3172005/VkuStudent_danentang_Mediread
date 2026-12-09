@@ -685,7 +685,9 @@ class SupabaseService:
         return {"id": link_str, "deleted": True}
 
     async def delete_user_account(self, user_id: uuid.UUID, target_id: uuid.UUID) -> Dict[str, Any]:
-        """Deletes a profile / relative account and associated records."""
+        """Deletes the authenticated user's own profile and associated records."""
+        if str(user_id) != str(target_id):
+            raise PermissionError("Bạn chỉ có thể xóa tài khoản của chính mình.")
         target_str = str(target_id)
         if self.is_connected() and self._client:
             try:

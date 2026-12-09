@@ -410,10 +410,20 @@ async def delete_account_route(
     account_id: uuid.UUID,
     current_user: AuthenticatedUser = Depends(get_current_user),
 ):
-    """Deletes an account / profile (e.g., relative account or demo profile)."""
+    """Deletes only the authenticated user's own account / profile."""
+    if str(current_user.id) != str(account_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Bạn chỉ có thể xóa tài khoản của chính mình.",
+        )
     try:
         await db_service.delete_user_account(current_user.id, account_id)
         return {"message": "Đã xóa tài khoản thành công.", "id": str(account_id)}
+    except PermissionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        )
     except Exception as exc:
         logger.error("Failed to delete account %s: %s", account_id, exc)
         raise HTTPException(
