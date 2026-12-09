@@ -185,55 +185,58 @@ async def login(request: Request, req: LoginRequest):
 
     # Case 2: Logging in via phone or email – password verification required
     if not target_uuid and (req.phone or req.email):
-        if db_service.is_connected() and db_service._client:
-            clean_phone = (req.phone or "").replace(" ", "").strip()
-            try:
-                cred_res = db_service._client.table("user_credentials").select("*").eq(
-                    "phone", clean_phone
-                ).limit(1).execute()
+        if not req.password or not req.password.strip():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Vui lòng nhập mật khẩu.",
+            )
+        if not (db_service.is_connected() and db_service._client):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Không thể xác thực tài khoản lúc này.",
+            )
+        clean_phone = (req.phone or "").replace(" ", "").strip()
+        try:
+            cred_res = db_service._client.table("user_credentials").select("*").eq(
+                "phone", clean_phone
+            ).limit(1).execute()
 
-                if cred_res.data:
-                    cred = cred_res.data[0]
-                    stored_hash = cred.get("password_hash", "")
+            if cred_res.data:
+                cred = cred_res.data[0]
+                stored_hash = cred.get("password_hash", "")
 
-                    if req.password:
-                        if not bcrypt.checkpw(req.password.encode(), stored_hash.encode()):
-                            raise HTTPException(
-                                status_code=status.HTTP_401_UNAUTHORIZED,
-                                detail="Mật khẩu không chính xác.",
-                            )
-                    else:
-                        raise HTTPException(
-                            status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail="Vui lòng nhập mật khẩu.",
-                        )
-                    target_uuid = uuid.UUID(cred["user_id"])
-
-                    # Fetch profile for this user
-                    try:
-                        prof = db_service._client.table("profiles").select("*").eq("id", str(target_uuid)).limit(1).execute()
-                        if prof.data:
-                            p = prof.data[0]
-                            user_name = p.get("full_name")
-                            user_role = p.get("role", user_role)
-                            user_sex = p.get("sex")
-                            user_birth_year = p.get("birth_year")
-                    except Exception as exc:
-                        logger.warning("Profile fetch after cred check failed: %s", exc)
-                else:
+                if not stored_hash or not bcrypt.checkpw(req.password.encode(), stored_hash.encode()):
                     raise HTTPException(
                         status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail="Số điện thoại chưa được đăng ký. Vui lòng đăng ký tài khoản mới.",
+                        detail="Mật khẩu không chính xác.",
                     )
+                target_uuid = uuid.UUID(cred["user_id"])
 
-            except HTTPException:
-                raise
-            except Exception as exc:
-                logger.warning("user_credentials lookup error: %s", exc)
+                # Fetch profile for this user
+                try:
+                    prof = db_service._client.table("profiles").select("*").eq("id", str(target_uuid)).limit(1).execute()
+                    if prof.data:
+                        p = prof.data[0]
+                        user_name = p.get("full_name")
+                        user_role = p.get("role", user_role)
+                        user_sex = p.get("sex")
+                        user_birth_year = p.get("birth_year")
+                except Exception as exc:
+                    logger.warning("Profile fetch after cred check failed: %s", exc)
+            else:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Không thể xác thực tài khoản lúc này.",
+                    detail="Số điện thoại chưa được đăng ký. Vui lòng đăng ký tài khoản mới.",
                 )
+
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("user_credentials lookup error: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Không thể xác thực tài khoản lúc này.",
+            )
 
     # Fallback to deterministic default UUID only when in demo mode
     if not target_uuid:
