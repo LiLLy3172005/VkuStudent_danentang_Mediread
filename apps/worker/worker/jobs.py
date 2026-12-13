@@ -32,6 +32,7 @@ from worker.ocr.engine import OcrEngine
 from worker.extraction.llm_client import ExtractionService
 from worker.normalization.lab_normalizer import LabNormalizer, PatientSex, AgeGroup
 from worker.rag.rag_explainer import RagExplainer
+from worker.cache.scan_cache import lookup_precomputed_scan
 
 logger = logging.getLogger("mediread.worker")
 
@@ -136,6 +137,13 @@ class DocumentProcessor:
         with open(file_path, "rb") as f:
             data = f.read()
         validation_info = validate_image_bytes(data)
+
+        # Kiểm tra bộ đệm kết quả quét sẵn cho bộ ảnh mẫu demo (khớp SHA-256 hoặc dHash)
+        cached_result = lookup_precomputed_scan(data, doc_type=doc_type)
+        if cached_result is not None:
+            cached_result["validation_info"] = validation_info
+            cached_result["masked_image_path"] = str(file_path)
+            return cached_result
 
         # Bước 2: Chuẩn hóa, khử nhiễu và xoay đúng chiều đọc văn bản
         w, h = sanitize_and_orient_image(file_path, clean_image_path)
