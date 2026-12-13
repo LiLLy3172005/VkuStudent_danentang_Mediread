@@ -15,6 +15,12 @@ export function getApiBaseUrl(): string {
   return 'http://localhost:8000';
 }
 
+function hasAuthToken(): boolean {
+  if (typeof window === 'undefined') return false;
+  const token = localStorage.getItem('mediread_jwt_token');
+  return Boolean(token && token.trim() && !token.startsWith('demo_'));
+}
+
 function getAuthHeader(): Record<string, string> {
   const headers: Record<string, string> = {
     'ngrok-skip-browser-warning': '69420',
@@ -43,6 +49,7 @@ const LAST_RESET_DATE_KEY = 'mediread_last_schedule_reset_date';
 
 export const api = {
   async getAccounts(): Promise<AccountSummary[]> {
+    if (!hasAuthToken()) return [];
     const baseUrl = getApiBaseUrl();
     const res = await fetch(`${baseUrl}/api/v1/auth/accounts`, {
       headers: getAuthHeader(),
@@ -174,6 +181,7 @@ export const api = {
   },
 
   async listDocuments(patientId?: string): Promise<DocumentSummary[]> {
+    if (!hasAuthToken()) return [];
     const baseUrl = getApiBaseUrl();
     const url = patientId
       ? `${baseUrl}/api/v1/documents?patient_id=${encodeURIComponent(patientId)}`
