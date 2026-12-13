@@ -263,7 +263,7 @@ function AiChatInner() {
       </div>
 
       {/* Messages Conversation Box */}
-      <div className="bg-[#F8FAFA] border-2 border-[#DDEEEB] rounded-3xl p-4 sm:p-6 min-h-[420px] max-h-[580px] overflow-y-auto space-y-4 shadow-inner">
+      <div className="bg-[#F8FAFA] border-2 border-[#DDEEEB] rounded-3xl p-4 sm:p-6 min-h-[340px] max-h-[500px] overflow-y-auto space-y-4 shadow-inner">
         {messages.map((msg) => {
           const isAi = msg.sender === 'ai';
           return (
@@ -284,7 +284,7 @@ function AiChatInner() {
 
               {/* Message Bubble */}
               <div
-                className={`max-w-[85%] sm:max-w-[75%] rounded-3xl p-4 sm:p-5 shadow-sm space-y-2.5 ${
+                className={`max-w-[85%] sm:max-w-[75%] min-w-0 break-words rounded-3xl p-4 sm:p-5 shadow-sm space-y-2.5 ${
                   isAi
                     ? 'bg-white border-2 border-[#DDEEEB] text-[#14283A]'
                     : 'bg-[#0B6B73] text-white font-medium'
@@ -334,14 +334,14 @@ function AiChatInner() {
           e.preventDefault();
           handleSendMessage(inputText);
         }}
-        className="bg-white border-2 border-[#0B6B73] rounded-3xl p-2 sm:p-3 shadow-card flex items-center gap-2 sm:gap-3"
+        className="bg-white border-2 border-[#0B6B73] rounded-3xl p-2 sm:p-3 shadow-card flex items-center gap-2 sm:gap-3 min-w-0"
       >
         <input
           type="text"
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           placeholder="Nhập câu hỏi của bác (Ví dụ: Đường huyết 7.8 có nguy hiểm không?)..."
-          className="flex-1 bg-transparent px-3 py-3 text-base sm:text-lg font-bold text-[#14283A] placeholder-gray-400 focus:outline-none"
+          className="flex-1 min-w-0 bg-transparent px-3 py-3 text-base sm:text-lg font-bold text-[#14283A] placeholder-gray-400 focus:outline-none"
         />
         <button
           type="submit"

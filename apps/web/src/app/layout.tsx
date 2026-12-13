@@ -42,11 +42,11 @@ export default function RootLayout({
     <html lang="vi" className={beVietnamPro.variable} suppressHydrationWarning>
       <body
         suppressHydrationWarning
-        className={`${beVietnamPro.className} font-sans min-h-screen flex flex-col bg-[#F8FAFA] text-[#14283A]`}
+        className={`${beVietnamPro.className} font-sans min-h-screen flex flex-col bg-[#F8FAFA] text-[#14283A] overflow-x-clip`}
       >
         <ElderlyPreferencesProvider>
           <Header />
-          <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          <main className="flex-1 max-w-7xl w-full min-w-0 mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
             {children}
           </main>
           <Footer />
