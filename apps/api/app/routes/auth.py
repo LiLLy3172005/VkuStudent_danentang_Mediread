@@ -3,6 +3,7 @@ MediRead AI - Authentication & User Registration Routes
 Direct integration with Supabase Auth & PostgreSQL Profiles with fallback for local evaluation.
 """
 
+import re
 import uuid
 import bcrypt
 from typing import Optional, List
@@ -296,7 +297,10 @@ async def register(request: Request, req: RegisterRequest):
         raise HTTPException(status_code=400, detail="Mật khẩu phải có tối thiểu 6 ký tự.")
 
     clean_phone = (req.phone or "").replace(" ", "").strip()
-    email = req.email or (f"{clean_phone}@mediread.ai" if clean_phone else f"user_{uuid.uuid4().hex[:8]}@mediread.ai")
+    phone_slug = re.sub(r"[^0-9a-zA-Z]", "", clean_phone)
+    email = (req.email or "").strip() or (
+        f"{phone_slug}@mediread.ai" if phone_slug else f"user_{uuid.uuid4().hex[:8]}@mediread.ai"
+    )
 
     # Hash password with bcrypt
     password_hash = bcrypt.hashpw(clean_password.encode(), bcrypt.gensalt()).decode()
@@ -374,6 +378,17 @@ async def register(request: Request, req: RegisterRequest):
                 db_service._client.auth.admin.delete_user(str(user_uuid))
             except Exception:
                 pass
+        err_msg = str(exc).lower()
+        if "already been registered" in err_msg or "already exists" in err_msg or "duplicate" in err_msg:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Số điện thoại hoặc email này đã được đăng ký. Vui lòng đăng nhập.",
+            )
+        if "invalid" in err_msg and "email" in err_msg:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Số điện thoại hoặc email không hợp lệ. Vui lòng kiểm tra lại.",
+            )
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Đăng ký tài khoản thất bại. Vui lòng thử lại sau.",
