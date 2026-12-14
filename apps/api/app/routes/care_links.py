@@ -24,6 +24,20 @@ async def list_user_care_links(
     return await db_service.get_care_links(current_user.id)
 
 
+@router.get("/invite-code")
+@limiter.limit(settings.RATE_LIMIT_AUTH)
+async def get_my_invite_code(
+    request: Request,
+    refresh: bool = False,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Generates or returns an active short-lived random invite code (MR-XXXXXXXX) for the patient."""
+    return db_service.generate_care_invite_code(
+        patient_id=current_user.id,
+        force_refresh=refresh,
+    )
+
+
 @router.post("/connect-code")
 @limiter.limit(settings.RATE_LIMIT_AUTH)
 async def connect_by_code_or_qr(

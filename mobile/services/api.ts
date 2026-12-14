@@ -337,6 +337,18 @@ class ApiService {
     }
   }
 
+  async getCareInviteCode(
+    refresh: boolean = false
+  ): Promise<{ code: string; expires_in_seconds: number; qr_payload: string } | null> {
+    try {
+      return await this.request<{ code: string; expires_in_seconds: number; qr_payload: string }>(
+        `/api/v1/care-links/invite-code?refresh=${refresh ? 'true' : 'false'}`
+      );
+    } catch {
+      return null;
+    }
+  }
+
   async connectCareLink(code: string): Promise<any> {
     return this.request('/api/v1/care-links/connect-code', {
       method: 'POST',

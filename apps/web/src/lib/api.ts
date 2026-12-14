@@ -237,6 +237,7 @@ export const api = {
   },
 
   async getCareLinks(): Promise<CareLink[]> {
+    if (!hasAuthToken()) return [];
     const baseUrl = getApiBaseUrl();
     const res = await fetch(`${baseUrl}/api/v1/care-links`, {
       headers: getAuthHeader(),
@@ -244,6 +245,24 @@ export const api = {
     if (!res.ok) {
       handleUnauthorized(res.status);
       return [];
+    }
+    return res.json();
+  },
+
+  async getCareInviteCode(
+    refresh: boolean = false
+  ): Promise<{ code: string; expires_in_seconds: number; qr_payload: string } | null> {
+    if (!hasAuthToken()) return null;
+    const baseUrl = getApiBaseUrl();
+    const res = await fetch(
+      `${baseUrl}/api/v1/care-links/invite-code?refresh=${refresh ? 'true' : 'false'}`,
+      {
+        headers: getAuthHeader(),
+      }
+    );
+    if (!res.ok) {
+      handleUnauthorized(res.status);
+      return null;
     }
     return res.json();
   },
@@ -288,7 +307,10 @@ export const api = {
       method: 'POST',
       headers: getAuthHeader(),
     });
-    if (!res.ok) throw new Error('Chấp thuận liên kết thất bại');
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'Chấp thuận liên kết thất bại');
+    }
     return res.json();
   },
 

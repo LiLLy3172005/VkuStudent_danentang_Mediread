@@ -5,6 +5,8 @@ Interacts with Supabase using authenticated RLS context and provides local fallb
 
 import os
 import re
+import secrets
+import time
 import uuid
 from datetime import datetime, date
 from typing import List, Dict, Any, Optional
@@ -58,6 +60,8 @@ class SupabaseService:
         self._mock_medications: Dict[str, List[Dict[str, Any]]] = {}
         self._mock_schedules: Dict[str, List[Dict[str, Any]]] = {}
         self._mock_care_links: Dict[str, Dict[str, Any]] = {}
+        # Short-lived random care invite codes: normalized_token -> {"patient_id": str, "expires_at": float}
+        self._care_invite_codes: Dict[str, Dict[str, Any]] = {}
 
     def _init_client(self):
         if settings.SUPABASE_URL and "your-project" not in settings.SUPABASE_URL:
@@ -495,10 +499,53 @@ class SupabaseService:
             if str(link.get("patient_id")) == user_str or str(link.get("caregiver_id")) == user_str
         ]
 
+    def generate_care_invite_code(
+        self, patient_id: uuid.UUID, ttl_seconds: int = 900, force_refresh: bool = False
+    ) -> Dict[str, Any]:
+        """Generate a cryptographically random, time-limited 8-char care invite code (MR-XXXXXXXX)."""
+        now = time.time()
+        patient_str = str(patient_id)
+        # Purge expired codes
+        for token in [k for k, v in self._care_invite_codes.items() if v["expires_at"] <= now]:
+            self._care_invite_codes.pop(token, None)
+
+        if not force_refresh:
+            for token, meta in self._care_invite_codes.items():
+                if meta["patient_id"] == patient_str and (meta["expires_at"] - now) > 120:
+                    code = f"MR-{token}"
+                    return {
+                        "code": code,
+                        "expires_in_seconds": int(meta["expires_at"] - now),
+                        "qr_payload": f"mediread:care:{code}",
+                    }
+        else:
+            for token in [k for k, v in self._care_invite_codes.items() if v["patient_id"] == patient_str]:
+                self._care_invite_codes.pop(token, None)
+
+        alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        token = "".join(secrets.choice(alphabet) for _ in range(8))
+        while token in self._care_invite_codes:
+            token = "".join(secrets.choice(alphabet) for _ in range(8))
+
+        self._care_invite_codes[token] = {
+            "patient_id": patient_str,
+            "expires_at": now + ttl_seconds,
+        }
+        code = f"MR-{token}"
+        return {
+            "code": code,
+            "expires_in_seconds": ttl_seconds,
+            "qr_payload": f"mediread:care:{code}",
+        }
+
     async def connect_care_link_by_code(self, caregiver_id: uuid.UUID, code_str: str) -> Dict[str, Any]:
         raw_code = str(code_str or "").strip()
-        for prefix in ("mediread:care:", "mediread://care/", "MR-", "mr-", "MR:"):
-            if raw_code.startswith(prefix):
+        for prefix in ("mediread:care:", "mediread://care/"):
+            if raw_code.lower().startswith(prefix):
+                raw_code = raw_code[len(prefix):]
+                break
+        for prefix in ("MR-", "MR:"):
+            if raw_code.upper().startswith(prefix):
                 raw_code = raw_code[len(prefix):]
                 break
 
@@ -510,7 +557,28 @@ class SupabaseService:
             raise ValueError("Bác/Bạn không thể tự kết nối với chính tài khoản của mình.")
 
         patient_profile = None
-        if self.is_connected() and self._client:
+
+        # 0. Expiring random invite code lookup (MR-XXXXXXXX)
+        now = time.time()
+        invite_meta = self._care_invite_codes.get(clean_code.upper())
+        if invite_meta:
+            if invite_meta["expires_at"] <= now:
+                self._care_invite_codes.pop(clean_code.upper(), None)
+                raise ValueError("Mã kết nối đã hết hạn. Vui lòng yêu cầu người bệnh tạo mã mới.")
+            invite_pid = invite_meta["patient_id"]
+            if invite_pid == caregiver_str:
+                raise ValueError("Bác/Bạn không thể tự kết nối với chính tài khoản của mình.")
+            if self.is_connected() and self._client:
+                try:
+                    p_res = self._client.table("profiles").select("*").eq("id", invite_pid).execute()
+                    if p_res.data:
+                        patient_profile = p_res.data[0]
+                except Exception as exc:
+                    logger.error("Supabase invite profile lookup failed: %s", exc)
+            if not patient_profile:
+                patient_profile = {"id": invite_pid, "full_name": "Người bệnh", "role": "patient"}
+
+        if not patient_profile and self.is_connected() and self._client:
             try:
                 # 1. Exact UUID match
                 try:
@@ -524,7 +592,8 @@ class SupabaseService:
                 # 2. Phone match in user_credentials (exact UUID prefix lookup removed for security)
                 if not patient_profile:
                     try:
-                        cred = self._client.table("user_credentials").select("user_id").eq("phone", clean_code).execute()
+                        phone_lookup = clean_code.replace("-", "")
+                        cred = self._client.table("user_credentials").select("user_id").eq("phone", phone_lookup).execute()
                         if cred.data:
                             p_id = cred.data[0]["user_id"]
                             p_res = self._client.table("profiles").select("*").eq("id", p_id).execute()

@@ -37,6 +37,8 @@ import {
   Phone,
   Trash2,
   UserX,
+  Clock,
+  RefreshCw,
 } from 'lucide-react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 
@@ -52,6 +54,9 @@ export default function CaregiverScreen() {
   const [connecting, setConnecting] = useState<boolean>(false);
   const [inputCode, setInputCode] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
+  const [inviteCode, setInviteCode] = useState<string>('');
+  const [inviteQrPayload, setInviteQrPayload] = useState<string>('');
+  const [loadingInvite, setLoadingInvite] = useState<boolean>(false);
 
   // QR Scanner modal
   const [showScanner, setShowScanner] = useState<boolean>(false);
@@ -62,17 +67,32 @@ export default function CaregiverScreen() {
   const [patientDocs, setPatientDocs] = useState<DocumentSummary[]>([]);
   const [loadingPatientDocs, setLoadingPatientDocs] = useState<boolean>(false);
 
-  const userCode = user?.id
-    ? `MR-${user.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`
-    : 'MR-000000';
+  const userCode = inviteCode || user?.phone || user?.id || 'Đang tạo mã...';
+  const qrPayload = inviteQrPayload || (user?.id ? `mediread:care:${user.id}` : '');
 
-  const qrImageUrl = user?.id
-    ? `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=mediread:care:${user.id}`
+  const qrImageUrl = qrPayload
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(qrPayload)}`
     : '';
 
   useEffect(() => {
     loadLinks();
+    loadInviteCode(false);
   }, []);
+
+  const loadInviteCode = async (refresh: boolean = false) => {
+    setLoadingInvite(true);
+    try {
+      const res = await api.getCareInviteCode(refresh);
+      if (res?.code) {
+        setInviteCode(res.code);
+        setInviteQrPayload(res.qr_payload || `mediread:care:${res.code}`);
+      }
+    } catch {
+      // Fallback to phone / UUID
+    } finally {
+      setLoadingInvite(false);
+    }
+  };
 
   const loadLinks = async () => {
     setLoading(true);
@@ -140,6 +160,19 @@ export default function CaregiverScreen() {
       setPatientDocs([]);
     } finally {
       setLoadingPatientDocs(false);
+    }
+  };
+
+  const handleAcceptLink = async (linkId: string, name?: string) => {
+    try {
+      await api.acceptCareLink(linkId);
+      Alert.alert(
+        'Đã chấp nhận',
+        `Đã cho phép ${name || 'người thân'} theo dõi kết quả xét nghiệm và lịch uống thuốc của bác.`
+      );
+      await loadLinks();
+    } catch (e: any) {
+      Alert.alert('Lỗi', e.message || 'Không thể chấp nhận liên kết.');
     }
   };
 
@@ -270,14 +303,14 @@ export default function CaregiverScreen() {
               {/* Connection Code Display */}
               <View style={styles.codeBox}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.codeLabel}>MÃ KẾT NỐI CÁ NHÂN</Text>
+                  <Text style={styles.codeLabel}>MÃ KẾT NỐI BẢO MẬT (15 PHÚT)</Text>
                   <Text
                     style={styles.codeText}
                     numberOfLines={1}
                     adjustsFontSizeToFit
                     minimumFontScale={0.75}
                   >
-                    {userCode}
+                    {loadingInvite && !inviteCode ? 'Đang tạo mã...' : userCode}
                   </Text>
                 </View>
                 <TouchableOpacity style={styles.copyBtn} onPress={handleCopyCode} activeOpacity={0.7}>
@@ -288,8 +321,20 @@ export default function CaregiverScreen() {
                 </TouchableOpacity>
               </View>
 
+              <TouchableOpacity
+                style={styles.refreshCodeBtn}
+                onPress={() => loadInviteCode(true)}
+                disabled={loadingInvite}
+                activeOpacity={0.7}
+              >
+                <RefreshCw size={14} color={Colors.primaryDark} />
+                <Text style={styles.refreshCodeBtnText}>
+                  {loadingInvite ? 'Đang tạo mã mới...' : 'Tạo mã mời mới'}
+                </Text>
+              </TouchableOpacity>
+
               <Text style={styles.qrInstructions}>
-                💡 Con cái của bác chỉ cần tải app MediRead, chọn "Quét QR Kết Nối" và hướng camera vào mã QR này là xong.
+                💡 Con cái có thể quét mã QR, nhập mã trên hoặc nhập SĐT đăng nhập của bác. Sau đó bác bấm &ldquo;Chấp nhận&rdquo; ở danh sách bên dưới để xác nhận.
               </Text>
             </View>
 
@@ -313,6 +358,8 @@ export default function CaregiverScreen() {
                 const displayName = link.caregiver_name || 'Con cái / Người chăm sóc';
                 const phoneText = link.caregiver_phone || 'Chưa cập nhật SĐT';
                 const isRevoked = link.status === 'revoked';
+                const isPending = link.status === 'pending';
+                const isAccepted = link.status === 'accepted';
                 return (
                   <View key={link.id} style={styles.memberCard}>
                     <View style={styles.memberCardTop}>
@@ -324,18 +371,48 @@ export default function CaregiverScreen() {
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.memberName} numberOfLines={1}>{displayName}</Text>
                         <Text style={styles.memberPhone} numberOfLines={1}>📞 {phoneText}</Text>
-                        <Text style={styles.memberRole} numberOfLines={1}>Quyền xem: Phiếu khám & Lịch uống thuốc</Text>
+                        <Text style={styles.memberRole} numberOfLines={1}>
+                          {isPending
+                            ? 'Đang chờ bác bấm Chấp nhận'
+                            : 'Quyền xem: Phiếu khám & Lịch uống thuốc'}
+                        </Text>
                       </View>
-                      <View style={[styles.statusBadge, isRevoked && styles.statusBadgeRevoked]}>
-                        <CheckCircle2 size={13} color={isRevoked ? '#DC2626' : '#15803D'} style={{ flexShrink: 0 }} />
-                        <Text style={[styles.statusBadgeText, isRevoked && { color: '#DC2626' }]}>
-                          {isRevoked ? 'Đã hủy' : 'Đang kết nối'}
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          isPending && styles.statusBadgePending,
+                          isRevoked && styles.statusBadgeRevoked,
+                        ]}
+                      >
+                        {isPending ? (
+                          <Clock size={13} color="#B45309" style={{ flexShrink: 0 }} />
+                        ) : (
+                          <CheckCircle2 size={13} color={isRevoked ? '#DC2626' : '#15803D'} style={{ flexShrink: 0 }} />
+                        )}
+                        <Text
+                          style={[
+                            styles.statusBadgeText,
+                            isPending && { color: '#B45309' },
+                            isRevoked && { color: '#DC2626' },
+                          ]}
+                        >
+                          {isPending ? 'Chờ duyệt' : isRevoked ? 'Đã hủy' : 'Đang kết nối'}
                         </Text>
                       </View>
                     </View>
 
                     <View style={styles.linkActionRow}>
-                      {!isRevoked && (
+                      {isPending && (
+                        <TouchableOpacity
+                          style={styles.acceptBtn}
+                          onPress={() => handleAcceptLink(link.id, displayName)}
+                          activeOpacity={0.7}
+                        >
+                          <CheckCircle2 size={14} color="#FFFFFF" />
+                          <Text style={styles.acceptBtnText}>Chấp nhận</Text>
+                        </TouchableOpacity>
+                      )}
+                      {isAccepted && (
                         <TouchableOpacity
                           style={styles.revokeBtn}
                           onPress={() => handleRevokeLink(link.id, displayName)}
@@ -351,7 +428,7 @@ export default function CaregiverScreen() {
                         activeOpacity={0.7}
                       >
                         <Trash2 size={14} color="#DC2626" />
-                        <Text style={styles.deleteLinkBtnText}>Xóa người thân</Text>
+                        <Text style={styles.deleteLinkBtnText}>{isPending ? 'Từ chối' : 'Xóa người thân'}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -395,11 +472,11 @@ export default function CaregiverScreen() {
               <View style={styles.inputRow}>
                 <TextInput
                   style={styles.codeInput}
-                  placeholder="Ví dụ: MR-600823 hoặc ID cụ"
+                  placeholder="VD: MR-A1B2C3D4 hoặc SĐT cụ"
                   placeholderTextColor={Colors.textMuted}
                   value={inputCode}
                   onChangeText={setInputCode}
-                  autoCapitalize="characters"
+                  autoCapitalize="none"
                 />
                 <TouchableOpacity
                   style={[styles.submitCodeBtn, connecting && { opacity: 0.7 }]}
@@ -436,6 +513,8 @@ export default function CaregiverScreen() {
                 const displayName = link.patient_name || 'Hồ sơ người thân';
                 const phoneText = link.patient_phone || 'Chưa cập nhật SĐT';
                 const isRevoked = link.status === 'revoked';
+                const isPending = link.status === 'pending';
+                const isAccepted = link.status === 'accepted';
                 return (
                   <View key={link.id} style={styles.patientLinkCard}>
                     <View style={styles.patientLinkTop}>
@@ -447,19 +526,39 @@ export default function CaregiverScreen() {
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={styles.memberName} numberOfLines={1}>{displayName}</Text>
                         <Text style={styles.memberPhone} numberOfLines={1}>📞 {phoneText}</Text>
-                        <Text style={styles.memberRole} numberOfLines={1}>
-                          {isRevoked ? 'Trạng thái: Đã tạm ngắt kết nối' : 'Trạng thái: Đang theo dõi hồ sơ y tế'}
+                        <Text style={styles.memberRole} numberOfLines={2}>
+                          {isPending
+                            ? 'Trạng thái: Chờ người bệnh xác nhận đồng ý'
+                            : isRevoked
+                            ? 'Trạng thái: Đã tạm ngắt kết nối'
+                            : 'Trạng thái: Đang theo dõi hồ sơ y tế'}
                         </Text>
                       </View>
-                      <View style={[styles.statusBadge, isRevoked && styles.statusBadgeRevoked]}>
-                        <CheckCircle2 size={13} color={isRevoked ? '#DC2626' : '#15803D'} style={{ flexShrink: 0 }} />
-                        <Text style={[styles.statusBadgeText, isRevoked && { color: '#DC2626' }]}>
-                          {isRevoked ? 'Đã hủy' : 'Hoạt động'}
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          isPending && styles.statusBadgePending,
+                          isRevoked && styles.statusBadgeRevoked,
+                        ]}
+                      >
+                        {isPending ? (
+                          <Clock size={13} color="#B45309" style={{ flexShrink: 0 }} />
+                        ) : (
+                          <CheckCircle2 size={13} color={isRevoked ? '#DC2626' : '#15803D'} style={{ flexShrink: 0 }} />
+                        )}
+                        <Text
+                          style={[
+                            styles.statusBadgeText,
+                            isPending && { color: '#B45309' },
+                            isRevoked && { color: '#DC2626' },
+                          ]}
+                        >
+                          {isPending ? 'Chờ duyệt' : isRevoked ? 'Đã hủy' : 'Hoạt động'}
                         </Text>
                       </View>
                     </View>
 
-                    {!isRevoked && (
+                    {isAccepted && (
                       <TouchableOpacity
                         style={styles.viewDocsBtn}
                         onPress={() => handleViewPatientDocs(link.patient_id, displayName)}
@@ -474,7 +573,7 @@ export default function CaregiverScreen() {
                     )}
 
                     <View style={styles.linkActionRow}>
-                      {!isRevoked && (
+                      {isAccepted && (
                         <TouchableOpacity
                           style={styles.revokeBtn}
                           onPress={() => handleRevokeLink(link.id, displayName)}
@@ -756,6 +855,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: Colors.primaryDark,
   },
+  refreshCodeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: '#F0FDFA',
+    borderWidth: 1,
+    borderColor: '#99F6E4',
+  },
+  refreshCodeBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.primaryDark,
+  },
   qrInstructions: {
     fontSize: 14,
     color: Colors.textMuted,
@@ -933,6 +1049,20 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#C2410C',
   },
+  acceptBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#15803D',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  acceptBtnText: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#FFFFFF',
+  },
   deleteLinkBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -951,6 +1081,9 @@ const styles = StyleSheet.create({
   },
   statusBadgeRevoked: {
     backgroundColor: '#FEE2E2',
+  },
+  statusBadgePending: {
+    backgroundColor: '#FEF3C7',
   },
   patientLinkCard: {
     backgroundColor: '#FFFFFF',

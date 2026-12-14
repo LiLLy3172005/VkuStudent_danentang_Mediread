@@ -21,6 +21,7 @@ import {
   Trash2,
   RotateCcw,
   Sparkles,
+  Clock,
 } from 'lucide-react';
 import jsQR from 'jsqr';
 import { api } from '../../lib/api';
@@ -38,6 +39,11 @@ export default function CarePage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [feedbackMsg, setFeedbackMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  // Expiring invite code from backend (MR-XXXXXXXX)
+  const [inviteCode, setInviteCode] = useState<string>('');
+  const [inviteQrPayload, setInviteQrPayload] = useState<string>('');
+  const [loadingInvite, setLoadingInvite] = useState<boolean>(false);
 
   // Live Camera Scanner State
   const [isScanning, setIsScanning] = useState(false);
@@ -57,11 +63,29 @@ export default function CarePage() {
     }
 
     loadCareLinks();
+    if (user?.id) {
+      loadInviteCode(false);
+    }
 
     return () => {
       stopCamera();
     };
   }, []);
+
+  const loadInviteCode = async (refresh: boolean = false) => {
+    setLoadingInvite(true);
+    try {
+      const data = await api.getCareInviteCode(refresh);
+      if (data?.code) {
+        setInviteCode(data.code);
+        setInviteQrPayload(data.qr_payload || `mediread:care:${data.code}`);
+      }
+    } catch {
+      // Fallback to phone / UUID QR below
+    } finally {
+      setLoadingInvite(false);
+    }
+  };
 
   const loadCareLinks = () => {
     setLoadingLinks(true);
@@ -77,13 +101,24 @@ export default function CarePage() {
       });
   };
 
-  const userId = currentUser?.id || 'demo-patient-id-12345';
-  const shortCode = 'MR-' + userId.replace(/-/g, '').slice(0, 6).toUpperCase();
-  const qrDataUrl = `https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=${encodeURIComponent(
-    `mediread:care:${userId}`
-  )}`;
+  const userId = currentUser?.id || '';
+  const shortCode = inviteCode || currentUser?.phone || userId || 'Đang tạo mã...';
+  const qrPayload = inviteQrPayload || (userId ? `mediread:care:${userId}` : '');
+  const qrDataUrl = qrPayload
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=${encodeURIComponent(qrPayload)}`
+    : '';
+
+  const currentUserId = userId.toLowerCase();
+  const myCaregivers = careLinks.filter(
+    (l) => !currentUserId || String(l.patient_id || '').toLowerCase() === currentUserId
+  );
+  const caringFor = careLinks.filter(
+    (l) => !currentUserId || String(l.caregiver_id || '').toLowerCase() === currentUserId
+  );
+  const pendingCaregiverCount = myCaregivers.filter((l) => l.status === 'pending').length;
 
   const handleCopyCode = () => {
+    if (!inviteCode && !currentUser?.phone && !userId) return;
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(shortCode);
       setCopiedCode(true);
@@ -118,6 +153,23 @@ export default function CarePage() {
       });
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  // Accept pending care connection (Patient approves Caregiver)
+  const handleAccept = async (linkId: string, name?: string) => {
+    try {
+      await api.acceptCareLink(linkId);
+      setCareLinks((prev) =>
+        prev.map((l) => (l.id === linkId ? { ...l, status: 'accepted' } : l))
+      );
+      setFeedbackMsg({
+        type: 'success',
+        text: `Đã chấp nhận cho "${name || 'người thân'}" theo dõi hồ sơ sức khỏe.`,
+      });
+      setTimeout(() => setFeedbackMsg(null), 4000);
+    } catch (e: any) {
+      setFeedbackMsg({ type: 'error', text: e.message || 'Không thể chấp nhận liên kết.' });
     }
   };
 
@@ -355,29 +407,51 @@ export default function CarePage() {
 
             {/* QR Image */}
             <div className="inline-block p-4 bg-white border-4 border-[#0B6B73] rounded-3xl shadow-lg">
-              <img
-                src={qrDataUrl}
-                alt="Mã QR Sức Khỏe"
-                className="w-56 h-56 mx-auto rounded-xl"
-              />
+              {qrDataUrl ? (
+                <img
+                  src={qrDataUrl}
+                  alt="Mã QR Sức Khỏe"
+                  className="w-56 h-56 mx-auto rounded-xl"
+                />
+              ) : (
+                <div className="w-56 h-56 mx-auto rounded-xl bg-[#F8FAFA] flex items-center justify-center text-sm font-bold text-[#5B6B77]">
+                  {loadingInvite ? 'Đang tạo mã QR...' : 'Vui lòng đăng nhập'}
+                </div>
+              )}
             </div>
 
             {/* Short Code Display */}
-            <div className="bg-[#F8FAFA] border-2 border-dashed border-[#0B6B73]/40 rounded-2xl p-5 max-w-md mx-auto space-y-2">
+            <div className="bg-[#F8FAFA] border-2 border-dashed border-[#0B6B73]/40 rounded-2xl p-5 max-w-md mx-auto space-y-2.5">
               <div className="text-xs text-[#5B6B77] font-semibold">
-                Hoặc con cái có thể nhập trực tiếp mã kết nối ngắn:
+                Hoặc con cái có thể nhập trực tiếp mã kết nối bảo mật (hiệu lực 15 phút):
               </div>
-              <div className="text-3xl font-black tracking-widest text-[#073F46]">
-                {shortCode}
+              <div className="text-2xl sm:text-3xl font-black tracking-widest text-[#073F46] break-all">
+                {loadingInvite && !inviteCode ? 'Đang tạo mã...' : shortCode}
               </div>
-              <button
-                type="button"
-                onClick={handleCopyCode}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-[#DDEEEB] hover:bg-[#DDEEEB] text-[#0B6B73] font-bold text-sm transition elderly-tap-target"
-              >
-                {copiedCode ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedCode ? 'Đã sao chép mã!' : 'Sao chép mã'}</span>
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleCopyCode}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-[#DDEEEB] hover:bg-[#DDEEEB] text-[#0B6B73] font-bold text-sm transition elderly-tap-target"
+                >
+                  {copiedCode ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedCode ? 'Đã sao chép mã!' : 'Sao chép mã'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={loadingInvite}
+                  onClick={() => loadInviteCode(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-[#DDEEEB] hover:bg-[#DDEEEB] text-[#073F46] font-bold text-sm transition elderly-tap-target disabled:opacity-60"
+                >
+                  <RotateCcw className={`w-4 h-4 ${loadingInvite ? 'animate-spin' : ''}`} />
+                  <span>Tạo mã mới</span>
+                </button>
+              </div>
+              {currentUser?.phone && (
+                <p className="text-xs text-[#5B6B77]">
+                  Hoặc nhập số điện thoại của bác: <strong className="text-[#073F46]">{currentUser.phone}</strong>
+                </p>
+              )}
             </div>
 
             {/* Privacy Protection Callout */}
@@ -402,16 +476,26 @@ export default function CarePage() {
               </button>
             </div>
 
+            {pendingCaregiverCount > 0 && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-sm font-bold flex items-center gap-2.5">
+                <Clock className="w-5 h-5 text-amber-700 shrink-0" />
+                <span>
+                  Có {pendingCaregiverCount} yêu cầu kết nối đang chờ bác đồng ý. Vui lòng bấm &ldquo;Chấp nhận&rdquo; nếu đúng là người thân của bác.
+                </span>
+              </div>
+            )}
+
             {loadingLinks ? (
               <p className="text-sm text-gray-500 font-medium py-4 text-center">Đang tải danh sách người chăm sóc...</p>
-            ) : careLinks.length === 0 ? (
+            ) : myCaregivers.length === 0 ? (
               <div className="p-6 bg-[#F8FAFA] rounded-2xl border border-gray-200 text-center text-gray-500 font-medium text-sm">
                 Chưa có con cháu nào liên kết. Bác hãy gửi mã QR trên cho con cái nhé!
               </div>
             ) : (
               <div className="divide-y divide-gray-100">
-                {careLinks.map((link) => {
+                {myCaregivers.map((link) => {
                   const isRevoked = link.status === 'revoked';
+                  const isPending = link.status === 'pending';
                   return (
                     <div
                       key={link.id}
@@ -432,18 +516,34 @@ export default function CarePage() {
                           )}
                           <span
                             className={`text-xs px-2 py-0.5 rounded-full font-bold inline-block mt-0.5 ${
-                              isRevoked
+                              isPending
+                                ? 'text-amber-800 bg-amber-100'
+                                : isRevoked
                                 ? 'text-gray-500 bg-gray-100'
                                 : 'text-emerald-700 bg-emerald-50'
                             }`}
                           >
-                            {isRevoked ? 'Đã ngưng liên kết' : '✓ Đang được phép theo dõi hồ sơ'}
+                            {isPending
+                              ? '⏳ Chờ bác chấp nhận'
+                              : isRevoked
+                              ? 'Đã ngưng liên kết'
+                              : '✓ Đang được phép theo dõi hồ sơ'}
                           </span>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2 self-end sm:self-auto">
-                        {!isRevoked && (
+                        {isPending && (
+                          <button
+                            type="button"
+                            onClick={() => handleAccept(link.id, link.caregiver_name)}
+                            className="px-4 py-2 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white text-xs font-bold transition flex items-center gap-1.5 elderly-tap-target shadow-sm"
+                          >
+                            <Check className="w-4 h-4" />
+                            <span>Chấp nhận</span>
+                          </button>
+                        )}
+                        {!isRevoked && !isPending && (
                           <button
                             type="button"
                             onClick={() => handleRevoke(link.id)}
@@ -456,10 +556,10 @@ export default function CarePage() {
                           type="button"
                           onClick={() => handleDeleteLink(link.id, link.caregiver_name)}
                           className="px-3.5 py-2 rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-bold transition flex items-center gap-1.5 elderly-tap-target"
-                          title="Xóa người thân khỏi danh sách"
+                          title={isPending ? 'Từ chối yêu cầu kết nối' : 'Xóa người thân khỏi danh sách'}
                         >
                           <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Xóa</span>
+                          <span>{isPending ? 'Từ chối' : 'Xóa'}</span>
                         </button>
                       </div>
                     </div>
@@ -483,7 +583,7 @@ export default function CarePage() {
                 Kết Nối Hồ Sơ Sức Khỏe Của Cha Mẹ
               </h2>
               <p className="text-sm text-[#5B6B77] mt-1">
-                Bác hoặc bạn có thể quét trực tiếp mã QR bằng Camera máy tính/điện thoại, tải ảnh mã QR lên hoặc nhập mã ngắn MR-XXXXXX:
+                Bác hoặc bạn có thể quét trực tiếp mã QR bằng Camera máy tính/điện thoại, tải ảnh mã QR lên hoặc nhập mã kết nối MR-XXXXXXXX / số điện thoại của cụ:
               </p>
             </div>
 
@@ -520,15 +620,15 @@ export default function CarePage() {
             {/* OR MANUAL INPUT */}
             <div className="pt-2 border-t border-gray-100">
               <label className="block text-xs font-bold text-[#5B6B77] mb-2 uppercase">
-                Hoặc nhập mã kết nối thủ công (dạng MR-XXXXXX):
+                Hoặc nhập mã kết nối (MR-XXXXXXXX), số điện thoại của cụ hoặc dán mã QR:
               </label>
               <div className="flex flex-col sm:flex-row items-center gap-3">
                 <input
                   type="text"
                   value={connectInput}
                   onChange={(e) => setConnectInput(e.target.value)}
-                  placeholder="Ví dụ: MR-A1B2C3 hoặc dán mã QR"
-                  className="w-full sm:flex-1 bg-white border-2 border-[#DDEEEB] focus:border-[#0B6B73] rounded-2xl px-5 py-3.5 text-lg font-bold text-[#073F46] uppercase focus:outline-none"
+                  placeholder="Ví dụ: MR-A1B2C3D4 hoặc SĐT 0912345678"
+                  className="w-full sm:flex-1 bg-white border-2 border-[#DDEEEB] focus:border-[#0B6B73] rounded-2xl px-5 py-3.5 text-lg font-bold text-[#073F46] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -561,14 +661,16 @@ export default function CarePage() {
 
             {loadingLinks ? (
               <p className="text-sm text-gray-500 font-medium py-4 text-center">Đang tải danh sách hồ sơ...</p>
-            ) : careLinks.length === 0 ? (
+            ) : caringFor.length === 0 ? (
               <div className="p-6 bg-[#F8FAFA] rounded-2xl border border-gray-200 text-center text-gray-500 font-medium text-sm">
                 Bạn chưa liên kết với hồ sơ của cụ nào. Hãy bấm nút &ldquo;Quét mã QR bằng Camera&rdquo; ở trên để bắt đầu!
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-4">
-                {careLinks.map((link) => {
+                {caringFor.map((link) => {
                   const isRevoked = link.status === 'revoked';
+                  const isPending = link.status === 'pending';
+                  const isAccepted = link.status === 'accepted';
                   return (
                     <div
                       key={link.id}
@@ -579,21 +681,23 @@ export default function CarePage() {
                           <Heart className="w-6 h-6" />
                         </div>
                         <div>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <h4 className="text-lg font-black text-[#073F46]">
                               {link.patient_name || 'Hồ sơ người thân'}
                             </h4>
                             <span
                               className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                isRevoked
+                                isPending
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : isRevoked
                                   ? 'bg-gray-200 text-gray-600'
                                   : 'bg-emerald-100 text-emerald-800'
                               }`}
                             >
-                              {isRevoked ? 'Đã ngắt' : 'Đang liên kết'}
+                              {isPending ? 'Chờ người bệnh duyệt' : isRevoked ? 'Đã ngắt' : 'Đang liên kết'}
                             </span>
                           </div>
-                          <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-3 flex-wrap">
                             <span className="text-xs text-[#5B6B77]">
                               Mã bệnh nhân: {link.patient_id?.slice(0, 8)}...
                             </span>
@@ -603,11 +707,16 @@ export default function CarePage() {
                               </span>
                             )}
                           </div>
+                          {isPending && (
+                            <p className="text-xs text-amber-800 font-semibold mt-1">
+                              Đang chờ người bệnh mở mục Người Thân và bấm &ldquo;Chấp nhận&rdquo;.
+                            </p>
+                          )}
                         </div>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
-                        {!isRevoked && (
+                        {isAccepted && (
                           <Link
                             href={`/history?patient_id=${link.patient_id}`}
                             className="bg-[#0B6B73] hover:bg-[#073F46] text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-sm transition flex items-center gap-1.5 elderly-tap-target"
@@ -618,7 +727,7 @@ export default function CarePage() {
                           </Link>
                         )}
 
-                        {!isRevoked && (
+                        {isAccepted && (
                           <button
                             type="button"
                             onClick={() => handleRevoke(link.id)}
